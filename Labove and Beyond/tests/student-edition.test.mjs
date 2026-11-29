@@ -111,6 +111,39 @@ test('Student Edition - Verify Teacher/Cheat Features are Removed from UI', asyn
   );
 });
 
+test('Honors video labs have one worksheet each and honest local-media availability', () => {
+  const videoLibrary = fs.readFileSync(path.join(rootDir, 'src', 'utils', 'videoLibrary.ts'), 'utf8');
+  const labTemplates = fs.readFileSync(path.join(rootDir, 'src', 'data', 'labTemplates.ts'), 'utf8');
+  const topicBlock = videoLibrary.match(/const HONORS_TOPICS = \[([\s\S]*?)\n\] as const;/)?.[1];
+  const templateBlock = labTemplates.match(/const HONORS_TEMPLATE_SPECS = \[([\s\S]*?)\n\] as const;/)?.[1];
+  assert.ok(topicBlock, 'Honors experiment registry must be present');
+  assert.ok(templateBlock, 'Honors worksheet registry must be present');
+
+  const experimentIds = [...topicBlock.matchAll(/\['(honors-[^']+)'/g)].map((match) => match[1]);
+  const templateSampleIds = [...templateBlock.matchAll(/sampleId: '(honors-[^']+)'/g)].map((match) => match[1]);
+  assert.equal(experimentIds.length, 19, 'All 19 core Honors topics should be registered');
+  assert.equal(new Set(experimentIds).size, 19, 'Honors experiment IDs must be unique');
+  assert.deepEqual([...templateSampleIds].sort(), [...experimentIds].sort(), 'Every Honors video must map to exactly one worksheet');
+
+  const mediaBlock = videoLibrary.match(/const HONORS_MEDIA: Record<string, string> = \{([\s\S]*?)\n\};/)?.[1];
+  assert.ok(mediaBlock, 'Honors local media map must be present');
+  const localMedia = [...mediaBlock.matchAll(/'(honors-[^']+)': '\/([^']+)'/g)];
+  assert.equal(localMedia.length, 16, '16 Honors videos currently have bundled local media');
+  for (const [, experimentId, relativePath] of localMedia) {
+    const mediaPath = path.join(rootDir, 'public', relativePath);
+    assert.ok(fs.existsSync(mediaPath), `${experimentId} media must exist at ${relativePath}`);
+    assert.ok(fs.statSync(mediaPath).size > 0, `${experimentId} media must not be an empty placeholder`);
+  }
+
+  const unresolvedIds = experimentIds.filter((id) => !localMedia.some(([, mediaId]) => mediaId === id));
+  assert.deepEqual(unresolvedIds.sort(), [
+    'honors-em-polarization',
+    'honors-generator-induction',
+    'honors-microwave-standing-wave',
+  ].sort(), 'Only genuinely unavailable recordings should remain Upload Required');
+  assert.match(videoLibrary, /rightsStatus: videoUrl \? 'external-reference'/, 'Bundled video licenses must not be presented as verified without item-level evidence');
+});
+
 test('Physics Kinematics Math - Transform, Velocity, Energy & Regression', async (t) => {
   // Test coordinate conversion: 1m ruler = 100px -> scale = 0.01 m/px
   const rulerP1 = { x: 100, y: 500 };

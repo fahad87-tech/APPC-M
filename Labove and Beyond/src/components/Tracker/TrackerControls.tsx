@@ -314,13 +314,18 @@ export const TrackerControls: React.FC<TrackerControlsProps> = ({
             <span className="text-[10px] uppercase font-bold text-slate-500">FPS:</span>
             <select
               value={fps}
-              onChange={(e) => onChangeFps(parseInt(e.target.value))}
+              onChange={(e) => onChangeFps(parseFloat(e.target.value))}
               className="bg-transparent text-slate-800 font-bold focus:outline-none cursor-pointer"
             >
+              {![24, 25, 30, 60, 120, 240, 300].some((preset) => Math.abs(preset - fps) < 0.001) && (
+                <option value={fps}>{fps}</option>
+              )}
               <option value={24}>24</option>
+              <option value={25}>25</option>
               <option value={30}>30</option>
               <option value={60}>60</option>
               <option value={120}>120</option>
+              <option value={240}>240</option>
               <option value={300}>300</option>
             </select>
           </div>

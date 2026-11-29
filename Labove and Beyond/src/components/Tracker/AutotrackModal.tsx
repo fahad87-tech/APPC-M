@@ -281,7 +281,7 @@ export const AutotrackModal: React.FC<AutotrackModalProps> = ({
               }`}
             >
               <Crosshair className="w-3.5 h-3.5" />
-              <span>{isSelectingFeature ? 'Click Target on Video...' : 'Select Target on Video'}</span>
+              <span>{isSelectingFeature ? 'Click/Drag Target on Video...' : 'Select Target on Video'}</span>
             </button>
 
             {template && (
@@ -380,6 +380,24 @@ export const AutotrackModal: React.FC<AutotrackModalProps> = ({
 
         {/* Configuration Sliders */}
         <div className="space-y-2.5 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-slate-600" title="Tightly match the moving object size (or click & drag a box on the video)">
+              Target Box Size
+            </span>
+            <span className="font-mono font-bold text-blue-600">{config.templateSize} px</span>
+          </div>
+          <input
+            type="range"
+            min={12}
+            max={64}
+            step={2}
+            value={config.templateSize}
+            onChange={(e) =>
+              onChangeConfig({ ...config, templateSize: parseInt(e.target.value) })
+            }
+            className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+          />
+
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-slate-600 flex items-center gap-1">
               <Sliders className="w-3 h-3 text-slate-400" />

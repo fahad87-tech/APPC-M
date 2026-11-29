@@ -210,6 +210,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     videoUrl: '/videos/fizziq/pendule-newton.mp4',
     posterUrl: '/images/cinematique-posters/pendule-newton.jpg',
     fps: 30,
+    streamFps: 29.97,
     defaultMass: 0.05,
     rulerRealLength: 0.5,
     autoCalibrate: {
@@ -300,6 +301,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     videoUrl: '/videos/fizziq/jongleur.mp4',
     posterUrl: '/images/cinematique-posters/jongleur.jpg',
     fps: 30,
+    streamFps: 29.97,
     defaultMass: 0.12,
     rulerRealLength: 0.40,
     autoCalibrate: {
@@ -444,6 +446,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     videoUrl: '/videos/fizziq/javelot.mp4',
     posterUrl: '/images/cinematique-posters/javelot.jpg',
     fps: 30,
+    streamFps: 29.97,
     defaultMass: 0.80,
     rulerRealLength: 2.30,
     autoCalibrate: {
@@ -516,6 +519,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     videoUrl: '/videos/fizziq/plongeon.mp4',
     posterUrl: '/images/cinematique-posters/plongeon.jpg',
     fps: 24,
+    streamFps: 23.98,
     defaultMass: 65.0,
     rulerRealLength: 10.0,
     autoCalibrate: {
@@ -588,6 +592,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     videoUrl: '/videos/fizziq/cycliste-piste.mp4',
     posterUrl: '/images/cinematique-posters/cycliste-piste.jpg',
     fps: 30,
+    streamFps: 29.97,
     defaultMass: 78.0,
     rulerRealLength: 1.5,
     autoCalibrate: {
@@ -644,6 +649,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     description: 'Two pucks colliding on an air table. Track Object 1 & Object 2 to verify conservation of linear momentum and constant Center of Mass velocity.',
     videoUrl: '/videos/tracker_collision_pucks.mp4',
     fps: 30,
+    streamFps: 29.97,
     defaultMass: 0.25,
         rulerRealLength: 1.0,
     autoCalibrate: {
@@ -660,7 +666,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     category: 'Collisions & Momentum Conservation',
     description: 'Two dynamics carts on a low-friction track in an elastic collision. Check momentum conservation P = m1*v1 + m2*v2.',
     videoUrl: '/videos/tracker_two_carts.mp4',
-    fps: 30,
+    fps: 5,
     defaultMass: 0.50,
         rulerRealLength: 1.0,
     autoCalibrate: {
@@ -898,7 +904,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     category: 'Rotational Physics & Special Curves',
     description: 'Spinning diabolo tossed in the air. Track rotation markers vs center of mass: center follows pure parabola while tips rotate.',
     videoUrl: '/videos/tracker_diabolo_cm.mp4',
-    fps: 30,
+    fps: 80,
     defaultMass: 0.22,
     rulerRealLength: 1.2,
     autoCalibrate: {
@@ -916,6 +922,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     description: 'Ultra-slow-motion 300 fps recording of a figure skater spin. Quantify moment of inertia reduction and angular acceleration during arm retraction.',
     videoUrl: '/videos/tracker_skater_300fps.mp4',
     fps: 300,
+    streamFps: 29.97,
     defaultMass: 55.0,
         rulerRealLength: 1.65,
     autoCalibrate: {
@@ -932,7 +939,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     category: 'Sports Kinematics & Biomechanics',
     description: 'Athlete takeoff, flight arc, and sandpit landing. Track center of mass trajectory, takeoff angle, and ground reaction impulse.',
     videoUrl: '/videos/tracker_landing_long.mp4',
-    fps: 30,
+    fps: 29.53,
     defaultMass: 72.0,
     rulerRealLength: 6.0,
     autoCalibrate: {
@@ -1000,7 +1007,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     category: '1D Kinematics & Constant Velocity',
     description: 'Fast uniform motion across a precision metric grid. Measure high-speed linear velocity with zero horizontal acceleration.',
     videoUrl: '/videos/tracker_uniform_ball_fast.mp4',
-    fps: 30,
+    fps: 3,
     defaultMass: 0.20,
     rulerRealLength: 2.0,
     autoCalibrate: {
@@ -1017,7 +1024,7 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
     category: '1D Kinematics & Constant Velocity',
     description: 'Low-speed rolling sphere with negligible surface friction. Ideal for high-precision linear regression x vs t.',
     videoUrl: '/videos/tracker_uniform_ball_slow.mp4',
-    fps: 30,
+    fps: 3,
     defaultMass: 0.20,
     rulerRealLength: 2.0,
     autoCalibrate: {
@@ -1031,6 +1038,84 @@ const BASE_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
 
 // Student Edition: Zero pre-analyzed videos. All 57 experiments start with clean slate for student tracking.
 export const REAL_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = BASE_EXPERIMENT_VIDEOS;
+
+const HONORS_MEDIA: Record<string, string> = {
+  'honors-standing-air-column': '/videos/honors/sound/standing-air-column.webm',
+  'honors-resonance-tube': '/videos/honors/sound/resonance-tube.webm',
+  'honors-doppler-effect': '/videos/honors/sound/doppler-effect.webm',
+  'honors-plane-mirror-reflection': '/videos/honors/light/plane-mirror-reflection.webm',
+  'honors-snells-law': '/videos/honors/light/snells-law.webm',
+  'honors-total-internal-reflection': '/videos/honors/light/total-internal-reflection.webm',
+  'honors-diffraction-interference': '/videos/honors/light/diffraction-interference.webm',
+  'honors-electric-charge-polarization': '/videos/honors/electrostatics/charge-polarization.webm',
+  'honors-electric-field-mapping': '/videos/honors/electrostatics/field-mapping.webm',
+  'honors-capacitor-charging': '/videos/honors/capacitors/charging.webm',
+  'honors-capacitor-discharging': '/videos/honors/capacitors/discharging.webm',
+  'honors-series-parallel-circuits': '/videos/honors/circuits/series-parallel.webm',
+  'honors-kirchhoff-loops': '/videos/honors/circuits/kirchhoff-loops.ogv',
+  'honors-wire-magnetic-field': '/videos/honors/magnetism/current-carrying-wire.webm',
+  'honors-solenoid-field': '/videos/honors/magnetism/solenoid-field.webm',
+  'honors-magnet-coil-induction': '/videos/honors/induction/magnet-coil.webm',
+};
+
+const HONORS_TOPICS = [
+  ['honors-standing-air-column', 'Standing Waves in an Air Column', 'Sound waves', 'audio', 'honors-sound-standing-waves'],
+  ['honors-resonance-tube', 'Resonance Tube and Tuning Forks', 'Sound waves', 'audio', 'honors-sound-resonance'],
+  ['honors-doppler-effect', 'Doppler Effect from a Moving Sound Source', 'Sound waves', 'audio', 'honors-sound-doppler'],
+  ['honors-plane-mirror-reflection', 'Reflection from a Plane Mirror', 'Light waves', 'observation', 'honors-light-reflection'],
+  ['honors-snells-law', 'Refraction through a Transparent Block', 'Light waves', 'observation', 'honors-light-refraction'],
+  ['honors-total-internal-reflection', 'Total Internal Reflection and Fiber Optics', 'Light waves', 'observation', 'honors-light-tir'],
+  ['honors-diffraction-interference', 'Diffraction and Interference', 'Light waves', 'observation', 'honors-light-interference'],
+  ['honors-electric-charge-polarization', 'Electric Charge and Polarization', 'Electric forces and fields', 'observation', 'honors-electrostatics-charge'],
+  ['honors-electric-field-mapping', 'Electric-Field Mapping', 'Electric forces and fields', 'meter', 'honors-electrostatics-field-map'],
+  ['honors-capacitor-charging', 'Capacitor Charging through a Resistor', 'Capacitors and capacitance', 'meter', 'honors-capacitor-charging'],
+  ['honors-capacitor-discharging', 'Capacitor Discharging through a Resistor', 'Capacitors and capacitance', 'meter', 'honors-capacitor-discharging'],
+  ['honors-series-parallel-circuits', 'Series and Parallel Resistor Circuits', 'Electric circuits', 'meter', 'honors-circuits-series-parallel'],
+  ['honors-kirchhoff-loops', 'Kirchhoff Multi-Loop Circuit', 'Electric circuits', 'meter', 'honors-circuits-kirchhoff'],
+  ['honors-wire-magnetic-field', 'Magnetic Field around a Current-Carrying Wire', 'Magnetism', 'meter', 'honors-magnetism-wire'],
+  ['honors-solenoid-field', 'Solenoid Field versus Current', 'Magnetism', 'meter', 'honors-magnetism-solenoid'],
+  ['honors-magnet-coil-induction', 'Magnet Moving through a Coil', 'Electromagnetic induction', 'meter', 'honors-induction-magnet-coil'],
+  ['honors-generator-induction', 'Hand-Crank Generator and Rotating Coil', 'Electromagnetic induction', 'meter', 'honors-induction-generator'],
+  ['honors-microwave-standing-wave', 'Microwave Standing-Wave Measurement', 'Electromagnetic waves', 'meter', 'honors-em-waves-microwave'],
+  ['honors-em-polarization', 'Polarization of Electromagnetic Waves', 'Electromagnetic waves', 'meter', 'honors-em-waves-polarization'],
+] as const;
+
+export const HONORS_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = HONORS_TOPICS.map(
+  ([id, title, topic, measurementMethod, labTemplateId]) => {
+    const videoUrl = HONORS_MEDIA[id];
+    return {
+      id,
+      title,
+      source: 'FizziQ',
+      category: `Honors Physics / ${topic}`,
+      description: `Real-video laboratory: ${title}.`,
+      videoUrl,
+      sourceType: 'local',
+      license: videoUrl ? 'License details require item-level verification before redistribution.' : undefined,
+      rightsStatus: videoUrl ? 'external-reference' : undefined,
+      sourceAttribution: videoUrl ? 'Source attribution must be confirmed against the original media record.' : undefined,
+      courseTags: ['Honors Physics'],
+      topicTags: [topic],
+      measurementMethod,
+      calibrationInfo: 'Use visible scales, angle markings, or instrument displays; enter observations at captured video timestamps.',
+      recommendedGraph: {
+        xVariable: measurementMethod === 'audio' ? 'time' : 'measurementIndex',
+        yVariable: measurementMethod === 'audio' ? 'frequency' : 'measuredValue',
+        fit: measurementMethod === 'meter' ? 'linear' : 'none',
+      },
+      labTemplateIds: [labTemplateId],
+      availability: videoUrl ? 'ready' : 'upload-required',
+      fps: 30,
+      defaultMass: 0,
+      rulerRealLength: 1,
+    };
+  }
+);
+
+export const ALL_LOCAL_EXPERIMENT_VIDEOS: PhysicsExperimentSample[] = [
+  ...REAL_EXPERIMENT_VIDEOS,
+  ...HONORS_EXPERIMENT_VIDEOS,
+];
 
 /**
  * Resolves local public assets (videos, images) relative to the Vite base URL

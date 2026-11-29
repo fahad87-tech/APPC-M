@@ -18,7 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { ViewMode } from '../types/physics';
-import { REAL_EXPERIMENT_VIDEOS } from '../utils/videoLibrary';
+import { ALL_LOCAL_EXPERIMENT_VIDEOS } from '../utils/videoLibrary';
 
 interface NavbarProps {
   viewMode: ViewMode;
@@ -103,6 +103,17 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Seamless View Mode Switcher */}
       <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 shadow-inner shrink-0 mx-1">
+        <button
+          onClick={() => onViewModeChange('video-lab')}
+          className={`flex items-center gap-1 px-2 xl:px-2.5 py-1 rounded-md text-xs font-semibold transition-all whitespace-nowrap ${
+            viewMode === 'video-lab' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+          title="Honors real-video measurement workspace"
+        >
+          <Activity className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          <span className="hidden 2xl:inline">Video Lab</span>
+        </button>
+
         <button
           onClick={() => onViewModeChange('split')}
           className={`flex items-center gap-1 px-2 xl:px-2.5 py-1 rounded-md text-xs font-semibold transition-all whitespace-nowrap ${
@@ -208,14 +219,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               🎬 Load Physics Video...
             </option>
             <optgroup label="Physics Laboratory Experiments">
-              {REAL_EXPERIMENT_VIDEOS.filter((v) => v.source === 'FizziQ').map((v) => (
+              {ALL_LOCAL_EXPERIMENT_VIDEOS.filter((v) => v.source === 'FizziQ').map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.title}
                 </option>
               ))}
             </optgroup>
             <optgroup label="Real Tracker Analysis Experiments">
-              {REAL_EXPERIMENT_VIDEOS.filter((v) => v.source === 'Tracker').map((v) => (
+              {ALL_LOCAL_EXPERIMENT_VIDEOS.filter((v) => v.source === 'Tracker').map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.title}
                 </option>

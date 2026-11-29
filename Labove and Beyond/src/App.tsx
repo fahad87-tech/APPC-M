@@ -11,6 +11,7 @@ import { SoundStudio } from './components/Sound/SoundStudio';
 import { LabNotebook } from './components/Notebook/LabNotebook';
 import { PhysicsSuite } from './components/PhysicsSuites/PhysicsSuite';
 import { VideoLibraryModal } from './components/Modals/VideoLibraryModal';
+import { VideoLabWorkspace } from './components/VideoLab/VideoLabWorkspace';
 import { StroboscopeModal } from './components/Tracker/StroboscopeModal';
 import {
   ActiveTool,
@@ -28,8 +29,15 @@ import {
   ViewMode,
 } from './types/physics';
 import { computeCenterOfMass, computeKinematics } from './utils/kinematics';
-import { REAL_EXPERIMENT_VIDEOS, resolveMediaUrl } from './utils/videoLibrary';
+import { ALL_LOCAL_EXPERIMENT_VIDEOS, REAL_EXPERIMENT_VIDEOS, resolveMediaUrl } from './utils/videoLibrary';
 import { extractTemplate, matchTemplate, seekVideoFrame } from './utils/autotracker';
+import {
+  computeSteppedFrame,
+  frameToPhysicsTime,
+  frameToVideoSeekTime,
+  getMaxStreamFrame,
+  videoTimeToFrame,
+} from './utils/frameTiming';
 import { exportToCsv, exportToExcel, exportToJson } from './utils/exportUtils';
 import { getLabTemplateForSample } from './data/labTemplates';
 import { Play, Pause, ChevronLeft, ChevronRight, X, Sparkles, GripHorizontal } from 'lucide-react';
@@ -91,11 +99,11 @@ const INITIAL_SERIES: TrackSeries[] = [
 ];
 
 const INITIAL_AUTOTRACK_CONFIG: AutotrackConfig = {
-  templateSize: 32,
+  templateSize: 24,
   searchRadius: 80,
-  threshold: 0.55,
+  threshold: 0.58,
   autoAdvance: true,
-  evolutionRate: 0.08,
+  evolutionRate: 0.06,
 };
 
 const INITIAL_VECTOR_OPTIONS: VectorDisplayOptions = {
@@ -128,8 +136,10 @@ export const App: React.FC = () => {
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(2.5);
+  const [currentFrame, setCurrentFrame] = useState<number>(0);
+  const [videoDuration, setVideoDuration] = useState<number>(2.5);
   const [fps, setFps] = useState<number>(30);
+  const [streamFps, setStreamFps] = useState<number>(30);
   const [advanceStep, setAdvanceStep] = useState<number>(1);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [trimRange, setTrimRange] = useState<VideoTrimRange>({
@@ -140,6 +150,15 @@ export const App: React.FC = () => {
     isTrimmed: false,
   });
   const [hoveredPointTime, setHoveredPointTime] = useState<number | null>(null);
+
+  const currentFrameRef = useRef<number>(0);
+  const videoDurationRef = useRef<number>(2.5);
+  const fpsRef = useRef<number>(30);
+  const streamFpsRef = useRef<number>(30);
+  const manualSeekLockUntilRef = useRef<number>(0);
+  const activeSeriesIdRef = useRef<string>('series-1');
+  const scaleRef = useRef<CalibrationScale>(INITIAL_SCALE);
+  const originRef = useRef<CoordinateOrigin>(INITIAL_ORIGIN);
 
   const [vectorOptions, setVectorOptions] = useState<VectorDisplayOptions>(INITIAL_VECTOR_OPTIONS);
   const [showPip, setShowPip] = useState<boolean>(true);
@@ -188,7 +207,28 @@ export const App: React.FC = () => {
     trimRangeRef.current = trimRange;
   }, [trimRange]);
 
-  const currentFrame = Math.round(currentTime * fps);
+  useEffect(() => {
+    fpsRef.current = fps;
+  }, [fps]);
+
+  useEffect(() => {
+    streamFpsRef.current = streamFps;
+  }, [streamFps]);
+
+  useEffect(() => {
+    activeSeriesIdRef.current = activeSeriesId;
+  }, [activeSeriesId]);
+
+  useEffect(() => {
+    scaleRef.current = scale;
+  }, [scale]);
+
+  useEffect(() => {
+    originRef.current = origin;
+  }, [origin]);
+
+  const effectiveStreamFps = streamFps > 0 ? streamFps : fps;
+  const duration = videoDuration * (effectiveStreamFps / Math.max(1, fps));
 
   // Seamless View Mode change
   const handleViewModeChange = (mode: ViewMode) => {
@@ -234,12 +274,59 @@ export const App: React.FC = () => {
     const video = videoRef.current;
     if (!video) return;
 
+    const getEffectiveStreamFps = () => (streamFpsRef.current > 0 ? streamFpsRef.current : fpsRef.current);
+
+    const syncDuration = () => {
+      if (video.duration && !isNaN(video.duration) && isFinite(video.duration) && video.duration > 0) {
+        videoDurationRef.current = video.duration;
+        setVideoDuration(video.duration);
+        const sFps = getEffectiveStreamFps();
+        const physFps = Math.max(1, fpsRef.current);
+        const physDuration = video.duration * (sFps / physFps);
+        setTrimRange((prev) => {
+          if (!prev.isTrimmed) {
+            return {
+              ...prev,
+              endFrame: getMaxStreamFrame(video.duration, sFps),
+              endTime: physDuration,
+            };
+          }
+          return prev;
+        });
+      }
+    };
+
     const handleTimeUpdate = () => {
-      setCurrentTime(video.currentTime);
-      if (trimRangeRef.current.isTrimmed && video.currentTime >= trimRangeRef.current.endTime) {
+      // Ignore asynchronous pre-seek timeupdate events emitted right after manual stepping while paused
+      if (video.paused && performance.now() < manualSeekLockUntilRef.current) {
+        return;
+      }
+      // During autotracking, performSingleAutotrackStep owns exact frame/time updates
+      if (autotrackLoopRef.current) {
+        return;
+      }
+
+      const sFps = getEffectiveStreamFps();
+      const physFps = Math.max(1, fpsRef.current);
+      const vidDur = videoDurationRef.current || video.duration || 0;
+      const frame = videoTimeToFrame(video.currentTime, sFps);
+      const physTime = video.paused
+        ? frameToPhysicsTime(frame, physFps)
+        : video.currentTime * (sFps / physFps);
+
+      currentFrameRef.current = frame;
+      setCurrentFrame(frame);
+      setCurrentTime(physTime);
+
+      if (!video.paused && trimRangeRef.current.isTrimmed && physTime >= trimRangeRef.current.endTime) {
         video.pause();
-        video.currentTime = trimRangeRef.current.startTime;
-        setCurrentTime(trimRangeRef.current.startTime);
+        const startFrame = Math.max(0, Math.round(trimRangeRef.current.startTime * physFps));
+        const seekTime = frameToVideoSeekTime(startFrame, sFps, vidDur);
+        currentFrameRef.current = startFrame;
+        manualSeekLockUntilRef.current = performance.now() + 250;
+        video.currentTime = seekTime;
+        setCurrentFrame(startFrame);
+        setCurrentTime(frameToPhysicsTime(startFrame, physFps));
         setIsPlaying(false);
       }
     };
@@ -250,50 +337,48 @@ export const App: React.FC = () => {
       autotrackLoopRef.current = false;
     };
 
-    const handleDurationChange = () => {
-      if (video.duration && !isNaN(video.duration) && video.duration > 0) {
-        setDuration(video.duration);
-        setTrimRange((prev) => {
-          if (!prev.isTrimmed) {
-            return {
-              ...prev,
-              endFrame: Math.round(video.duration * fps),
-              endTime: video.duration,
-            };
-          }
-          return prev;
-        });
-      }
-    };
+    if (video.readyState >= 1) {
+      syncDuration();
+    }
 
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('ended', handleEnded);
-    video.addEventListener('durationchange', handleDurationChange);
+    video.addEventListener('durationchange', syncDuration);
+    video.addEventListener('loadedmetadata', syncDuration);
+    video.addEventListener('loadeddata', syncDuration);
 
     return () => {
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('ended', handleEnded);
-      video.removeEventListener('durationchange', handleDurationChange);
+      video.removeEventListener('durationchange', syncDuration);
+      video.removeEventListener('loadedmetadata', syncDuration);
+      video.removeEventListener('loadeddata', syncDuration);
     };
-  }, [fps]);
+  }, [fps, streamFps, videoUrl]);
 
   // Synchronize Picture-in-Picture video
   useEffect(() => {
-    if (pipVideoRef.current && Math.abs(pipVideoRef.current.currentTime - currentTime) > 0.04) {
-      pipVideoRef.current.currentTime = currentTime;
+    if (!pipVideoRef.current) return;
+    const pipSeek = frameToVideoSeekTime(currentFrame, effectiveStreamFps, videoDuration);
+    if (Math.abs(pipVideoRef.current.currentTime - pipSeek) > 0.04) {
+      pipVideoRef.current.currentTime = pipSeek;
     }
-  }, [currentTime]);
+  }, [currentFrame, effectiveStreamFps, videoDuration]);
 
-  // Recalculate kinematics
+  // Recalculate kinematics (preserving rawTime so timeOffset adjustments remain lossless)
   const recomputeAllKinematics = useCallback(
     (seriesArr: TrackSeries[], currentScale: CalibrationScale, currentOrigin: CoordinateOrigin) => {
       return seriesArr.map((s) => {
-        const rawPoints = s.points.map((p) => ({
-          id: p.id,
-          frame: p.frame,
-          time: p.time,
-          px: p.px,
-        }));
+        const rawPoints = s.points.map((p) => {
+          const baseTime = p.rawTime !== undefined ? p.rawTime : p.time;
+          return {
+            id: p.id,
+            frame: p.frame,
+            time: baseTime,
+            rawTime: baseTime,
+            px: p.px,
+          };
+        });
         const recomputed = computeKinematics(rawPoints, currentOrigin, currentScale, s.mass);
         return { ...s, points: recomputed };
       });
@@ -320,10 +405,12 @@ export const App: React.FC = () => {
     setVectorOptions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  // Add Point
+  // Add Point (uses refs so rapid click-and-advance never reads stale frame state)
   const handleAddPoint = (seriesId: string, px: Point2D, explicitFrame?: number, explicitTime?: number) => {
-    const frameToUse = explicitFrame !== undefined ? explicitFrame : currentFrame;
-    const timeToUse = explicitTime !== undefined ? explicitTime : currentTime;
+    const physFps = Math.max(1, fpsRef.current);
+    const frameToUse = explicitFrame !== undefined ? explicitFrame : currentFrameRef.current;
+    const timeToUse =
+      explicitTime !== undefined ? explicitTime : frameToPhysicsTime(frameToUse, physFps);
 
     setSeriesList((prev) => {
       return prev.map((s) => {
@@ -337,17 +424,20 @@ export const App: React.FC = () => {
           px,
         };
         const rawList = [
-          ...filtered.map((p) => ({
-            id: p.id,
-            frame: p.frame,
-            time: p.rawTime !== undefined ? p.rawTime : p.time,
-            rawTime: p.rawTime !== undefined ? p.rawTime : p.time,
-            px: p.px,
-          })),
+          ...filtered.map((p) => {
+            const baseTime = p.rawTime !== undefined ? p.rawTime : p.time;
+            return {
+              id: p.id,
+              frame: p.frame,
+              time: baseTime,
+              rawTime: baseTime,
+              px: p.px,
+            };
+          }),
           newRawPoint,
         ];
         rawList.sort((a, b) => a.frame - b.frame);
-        const newPoints = computeKinematics(rawList, origin, scale, s.mass);
+        const newPoints = computeKinematics(rawList, originRef.current, scaleRef.current, s.mass);
         return { ...s, points: newPoints };
       });
     });
@@ -401,20 +491,77 @@ export const App: React.FC = () => {
     if (!video) return;
     video.pause();
     setIsPlaying(false);
-    const target = Math.max(0, Math.min(video.duration || 10, video.currentTime + delta / fps));
-    video.currentTime = target;
-    setCurrentTime(target);
+    const physFps = Math.max(1, fpsRef.current);
+    const sFps = streamFpsRef.current > 0 ? streamFpsRef.current : physFps;
+    const vidDur =
+      video.duration && !isNaN(video.duration) && isFinite(video.duration)
+        ? video.duration
+        : videoDurationRef.current;
+
+    const nextFrame = computeSteppedFrame(currentFrameRef.current, delta, vidDur, sFps);
+    const nextPhysTime = frameToPhysicsTime(nextFrame, physFps);
+    const seekTime = frameToVideoSeekTime(nextFrame, sFps, vidDur);
+
+    currentFrameRef.current = nextFrame;
+    manualSeekLockUntilRef.current = performance.now() + 300;
+    setCurrentFrame(nextFrame);
+    setCurrentTime(nextPhysTime);
+    video.currentTime = seekTime;
   };
 
   const handleSeekTime = (time: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = Math.max(0, Math.min(video.duration || 10, time));
-    setCurrentTime(video.currentTime);
+    const physFps = Math.max(1, fpsRef.current);
+    const sFps = streamFpsRef.current > 0 ? streamFpsRef.current : physFps;
+    const vidDur =
+      video.duration && !isNaN(video.duration) && isFinite(video.duration)
+        ? video.duration
+        : videoDurationRef.current;
+    const maxFrame = getMaxStreamFrame(vidDur, sFps);
+    const targetFrame = Math.max(0, Math.min(maxFrame, Math.round(Math.max(0, time) * physFps)));
+    const nextPhysTime = frameToPhysicsTime(targetFrame, physFps);
+    const seekTime = frameToVideoSeekTime(targetFrame, sFps, vidDur);
+
+    currentFrameRef.current = targetFrame;
+    manualSeekLockUntilRef.current = performance.now() + 300;
+    setCurrentFrame(targetFrame);
+    setCurrentTime(nextPhysTime);
+    video.currentTime = seekTime;
   };
 
   const handleSeekToStart = () => {
+    if (videoRef.current) {
+      videoRef.current.pause();
+      setIsPlaying(false);
+    }
     handleSeekTime(0);
+  };
+
+  const handleChangeFps = (newFps: number) => {
+    const safeFps = Math.max(1, newFps);
+    setFps(safeFps);
+    fpsRef.current = safeFps;
+    if (!activeSampleId && safeFps <= 80) {
+      setStreamFps(safeFps);
+      streamFpsRef.current = safeFps;
+    }
+    setCurrentTime(frameToPhysicsTime(currentFrameRef.current, safeFps));
+    setSeriesList((prev) =>
+      prev.map((s) => {
+        const rawList = s.points.map((p) => {
+          const updatedRawTime = frameToPhysicsTime(p.frame, safeFps);
+          return {
+            id: p.id,
+            frame: p.frame,
+            time: updatedRawTime,
+            rawTime: updatedRawTime,
+            px: p.px,
+          };
+        });
+        return { ...s, points: computeKinematics(rawList, originRef.current, scaleRef.current, s.mass) };
+      })
+    );
   };
 
   // Series Management
@@ -443,12 +590,21 @@ export const App: React.FC = () => {
 
   // Load Real Physics Video Experiment (Student Edition: Always clean slate with 0 points!)
   const loadExperimentVideo = (sampleId: string) => {
-    const sample = REAL_EXPERIMENT_VIDEOS.find((s) => s.id === sampleId);
+    const sample = ALL_LOCAL_EXPERIMENT_VIDEOS.find((s) => s.id === sampleId);
     if (!sample) return;
 
+    const sFps = sample.streamFps ?? sample.fps;
     setActiveSampleId(sampleId);
     setVideoUrl(sample.videoUrl || '');
     setFps(sample.fps);
+    fpsRef.current = sample.fps;
+    setStreamFps(sFps);
+    streamFpsRef.current = sFps;
+    setIsPlaying(false);
+    currentFrameRef.current = 0;
+    setCurrentFrame(0);
+    setCurrentTime(0);
+    manualSeekLockUntilRef.current = 0;
 
     // Sync Lab Notebook with the experiment template
     const labTemplate = getLabTemplateForSample(sampleId);
@@ -459,21 +615,32 @@ export const App: React.FC = () => {
       description: labTemplate.theorySummary,
     }));
 
+    if (sample.courseTags?.includes('Honors Physics')) {
+      setSeriesList((prev) => prev.map((series) => ({ ...series, points: [] })));
+      setAutotrackTemplate(null);
+      setLastMatchResult(null);
+      setTimeout(() => handleViewModeChange('video-lab'), 0);
+      return;
+    }
+    const mechanicsSample = sample as NonNullable<typeof sample> & {
+      autoCalibrate: NonNullable<typeof sample.autoCalibrate>;
+    };
+
     // Auto-calibrate with known real coordinates
     const newScale: CalibrationScale = {
-      p1: sample.autoCalibrate.rulerP1,
-      p2: sample.autoCalibrate.rulerP2,
-      distanceInMeters: sample.rulerRealLength,
-      displayValue: sample.rulerRealLength,
+      p1: mechanicsSample.autoCalibrate.rulerP1,
+      p2: mechanicsSample.autoCalibrate.rulerP2,
+      distanceInMeters: mechanicsSample.rulerRealLength,
+      displayValue: mechanicsSample.rulerRealLength,
       isCalibrated: true,
       unit: 'm',
     };
     setScale(newScale);
 
     const newOrigin: CoordinateOrigin = {
-      origin: sample.autoCalibrate.origin,
+      origin: mechanicsSample.autoCalibrate.origin,
       rotationDeg: 0,
-      invertY: sample.autoCalibrate.invertY,
+      invertY: mechanicsSample.autoCalibrate.invertY,
     };
     setOrigin(newOrigin);
 
@@ -544,7 +711,7 @@ export const App: React.FC = () => {
 
   const handleResetScaleToDefault = () => {
     const sample = REAL_EXPERIMENT_VIDEOS.find((s) => s.id === activeSampleId);
-    if (sample) {
+    if (sample?.autoCalibrate) {
       handleUpdateScale({
         p1: { ...sample.autoCalibrate.rulerP1 },
         p2: { ...sample.autoCalibrate.rulerP2 },
@@ -560,6 +727,14 @@ export const App: React.FC = () => {
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     setActiveSampleId(null);
+    setFps(30);
+    fpsRef.current = 30;
+    setStreamFps(30);
+    streamFpsRef.current = 30;
+    setIsPlaying(false);
+    currentFrameRef.current = 0;
+    setCurrentFrame(0);
+    setCurrentTime(0);
     setSeriesList((prev) => prev.map((s) => ({ ...s, points: [] })));
     setAutotrackTemplate(null);
     setLastMatchResult(null);
@@ -568,9 +743,25 @@ export const App: React.FC = () => {
     }, 200);
   };
 
+  const handleUploadHonorsVideo = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setVideoUrl(url);
+    setSeriesList((prev) => prev.map((series) => ({ ...series, points: [] })));
+    setAutotrackTemplate(null);
+    setLastMatchResult(null);
+  };
+
   const handleSaveWebcamVideo = (url: string) => {
     setVideoUrl(url);
     setActiveSampleId(null);
+    setFps(30);
+    fpsRef.current = 30;
+    setStreamFps(30);
+    streamFpsRef.current = 30;
+    setIsPlaying(false);
+    currentFrameRef.current = 0;
+    setCurrentFrame(0);
+    setCurrentTime(0);
     setSeriesList((prev) => prev.map((s) => ({ ...s, points: [] })));
     setAutotrackTemplate(null);
     setLastMatchResult(null);
@@ -582,11 +773,30 @@ export const App: React.FC = () => {
   // ----------------------------------------------------
   // Autotracker Implementation
   // ----------------------------------------------------
-  const handleSelectFeaturePoint = (px: Point2D) => {
+  const handleOpenAutotrack = () => {
+    setIsAutotrackOpen(true);
+    setActiveTool('track');
+    if (!autotrackTemplateRef.current) {
+      setIsSelectingAutotrackFeature(true);
+      setAutotrackStatus('Click or drag a box on the moving object to lock target.');
+    }
+  };
+
+  const handleSelectFeaturePoint = (
+    px: Point2D,
+    customSize?: { width: number; height: number }
+  ) => {
     const video = videoRef.current;
     if (!video) return;
 
-    const t = extractTemplate(video, px, autotrackConfig.templateSize);
+    const physFps = Math.max(1, fpsRef.current);
+    const frameNow = currentFrameRef.current;
+    const physTimeNow = frameToPhysicsTime(frameNow, physFps);
+
+    const templateInput = customSize
+      ? { width: customSize.width, height: customSize.height }
+      : autotrackConfigRef.current.templateSize;
+    const t = extractTemplate(video, px, templateInput, physFps, frameNow, physTimeNow);
     if (t) {
       setAutotrackTemplate(t);
       autotrackTemplateRef.current = t;
@@ -596,20 +806,18 @@ export const App: React.FC = () => {
         bestPoint: px,
         score: 1.0,
         searchWindow: {
-          x: px.x - autotrackConfig.searchRadius,
-          y: px.y - autotrackConfig.searchRadius,
-          width: autotrackConfig.searchRadius * 2,
-          height: autotrackConfig.searchRadius * 2,
+          x: px.x - autotrackConfigRef.current.searchRadius,
+          y: px.y - autotrackConfigRef.current.searchRadius,
+          width: autotrackConfigRef.current.searchRadius * 2,
+          height: autotrackConfigRef.current.searchRadius * 2,
         },
       };
       setLastMatchResult(initialMatch);
       lastMatchResultRef.current = initialMatch;
 
-      // Record first point at current frame & time
-      const frameNow = Math.round(video.currentTime * fps);
-      handleAddPoint(activeSeriesId, px, frameNow, video.currentTime);
+      handleAddPoint(activeSeriesIdRef.current, px, frameNow, physTimeNow);
       setIsSelectingAutotrackFeature(false);
-      setAutotrackStatus('Target locked. Ready to autotrack.');
+      setAutotrackStatus(`Target locked at frame ${frameNow}. Press Autotrack All or Step.`);
       setIsAutotrackOpen(true);
     }
   };
@@ -619,96 +827,125 @@ export const App: React.FC = () => {
     const template = autotrackTemplateRef.current;
     if (!video || !template) return false;
 
-    // Check if reached end of video or trim clip
+    video.pause();
+    setIsPlaying(false);
+
+    const physFps = Math.max(1, fpsRef.current);
+    const sFps = streamFpsRef.current > 0 ? streamFpsRef.current : physFps;
+    const vidDur =
+      video.duration && !isNaN(video.duration) && isFinite(video.duration)
+        ? video.duration
+        : videoDurationRef.current;
+    const maxStreamFrame = getMaxStreamFrame(vidDur, sFps);
+
+    const nextFrame = currentFrameRef.current + 1;
+    const nextPhysTime = frameToPhysicsTime(nextFrame, physFps);
     const currentTrim = trimRangeRef.current;
-    const maxTime = currentTrim.isTrimmed ? currentTrim.endTime : (video.duration || 10) - (1 / fps) * 0.5;
-    if (video.currentTime >= maxTime) {
+
+    if (
+      nextFrame > maxStreamFrame ||
+      (currentTrim.isTrimmed && nextPhysTime > currentTrim.endTime + 0.0001)
+    ) {
       setAutotrackStatus('Reached end of analysis clip.');
       return false;
     }
 
-    // Advance 1 frame with seekVideoFrame to guarantee pixel buffer is ready
-    const nextTime = Math.min(video.duration || 10, video.currentTime + 1 / fps);
-    await seekVideoFrame(video, nextTime);
-    setCurrentTime(video.currentTime);
+    const seekTime = frameToVideoSeekTime(nextFrame, sFps, vidDur);
+    manualSeekLockUntilRef.current = performance.now() + 450;
+    const seekedOk = await seekVideoFrame(video, seekTime);
+    if (!seekedOk && !autotrackLoopRef.current) {
+      return false;
+    }
 
-    // Inertial parabolic forward prediction using velocity and acceleration
+    currentFrameRef.current = nextFrame;
+    setCurrentFrame(nextFrame);
+    setCurrentTime(nextPhysTime);
+
+    const seriesIdToTrack = activeSeriesIdRef.current;
     const activeSeries =
-      seriesListRef.current.find((s) => s.id === activeSeriesId) || seriesListRef.current[0];
+      seriesListRef.current.find((s) => s.id === seriesIdToTrack) || seriesListRef.current[0];
     const pts = activeSeries ? activeSeries.points : [];
 
     const lastPt = pts.length > 0 ? pts[pts.length - 1].px : template.centerPx;
+    const cfg = autotrackConfigRef.current;
     const vel = autotrackVelocityRef.current;
 
-    let predictedPoint = {
-      x: lastPt.x + vel.dx,
-      y: lastPt.y + vel.dy,
-    };
-
+    let predictedDx = vel.dx;
+    let predictedDy = vel.dy;
     if (pts.length >= 2) {
       const pLast = pts[pts.length - 1];
       const pPrev = pts[pts.length - 2];
-      const vx = pLast.px.x - pPrev.px.x;
-      const vy = pLast.px.y - pPrev.px.y;
-
-      let ax = 0;
-      let ay = 0;
-      if (pts.length >= 3) {
-        const pOlder = pts[pts.length - 3];
-        const vPrevX = pPrev.px.x - pOlder.px.x;
-        const vPrevY = pPrev.px.y - pOlder.px.y;
-        ax = vx - vPrevX;
-        ay = vy - vPrevY;
-      }
-
-      // Parabolic projection: r(t+dt) = r + v*dt + 0.5*a*dt²
-      predictedPoint = {
-        x: pLast.px.x + vx + 0.5 * ax,
-        y: pLast.px.y + vy + 0.5 * ay,
-      };
+      const df = Math.max(1, pLast.frame - pPrev.frame);
+      // Damped per-frame velocity projection avoids wild parabolic overshoot on bounces/impacts
+      predictedDx = 0.85 * ((pLast.px.x - pPrev.px.x) / df);
+      predictedDy = 0.85 * ((pLast.px.y - pPrev.px.y) / df);
     }
 
-    const cfg = autotrackConfigRef.current;
-    const match = matchTemplate(video, template, predictedPoint, cfg);
+    const predMag = Math.hypot(predictedDx, predictedDy);
+    const maxPredShift = Math.max(12, cfg.searchRadius * 0.85);
+    if (predMag > maxPredShift) {
+      const clampScale = maxPredShift / predMag;
+      predictedDx *= clampScale;
+      predictedDy *= clampScale;
+    }
+
+    const predictedPoint = {
+      x: lastPt.x + predictedDx,
+      y: lastPt.y + predictedDy,
+    };
+
+    const match = matchTemplate(video, template, predictedPoint, cfg, lastPt);
     setLastMatchResult(match);
     lastMatchResultRef.current = match;
 
     if (match.found) {
-      // Update velocity prediction for next frame
       autotrackVelocityRef.current = {
         dx: match.bestPoint.x - lastPt.x,
         dy: match.bestPoint.y - lastPt.y,
       };
 
-      const targetFrame = Math.round(video.currentTime * fps);
-      handleAddPoint(activeSeriesId, match.bestPoint, targetFrame, video.currentTime);
+      handleAddPoint(seriesIdToTrack, match.bestPoint, nextFrame, nextPhysTime);
       setAutotrackStatus(
-        `Tracked frame ${targetFrame} (${(match.score * 100).toFixed(0)}% match)`
+        `Tracked frame ${nextFrame} (${(match.score * 100).toFixed(0)}% match)`
       );
       return true;
     } else {
       setAutotrackStatus(
-        `Confidence drop (${(match.score * 100).toFixed(0)}%). Paused for verification.`
+        `Low match at frame ${nextFrame} (${(match.score * 100).toFixed(0)}%). Paused for check.`
       );
       return false;
     }
   };
 
   const handleStartAutotrack = async () => {
-    if (!autotrackTemplate) return;
+    if (!autotrackTemplateRef.current) return;
     const video = videoRef.current;
     if (!video) return;
 
-    // If video is at the end, automatically rewind to start before tracking
+    const physFps = Math.max(1, fpsRef.current);
+    const sFps = streamFpsRef.current > 0 ? streamFpsRef.current : physFps;
+    const vidDur =
+      video.duration && !isNaN(video.duration) && isFinite(video.duration)
+        ? video.duration
+        : videoDurationRef.current;
+    const maxStreamFrame = getMaxStreamFrame(vidDur, sFps);
     const currentTrim = trimRangeRef.current;
-    const maxTime = currentTrim.isTrimmed ? currentTrim.endTime : (video.duration || 10) - (1 / fps) * 0.5;
-    if (video.currentTime >= maxTime) {
-      const startTime = currentTrim.isTrimmed ? currentTrim.startTime : 0;
-      await seekVideoFrame(video, startTime);
-      setCurrentTime(video.currentTime);
+    const atTrimEnd =
+      currentTrim.isTrimmed && frameToPhysicsTime(currentFrameRef.current, physFps) >= currentTrim.endTime;
+
+    if (currentFrameRef.current >= maxStreamFrame || atTrimEnd) {
+      const startFrame = currentTrim.isTrimmed
+        ? Math.max(0, Math.round(currentTrim.startTime * physFps))
+        : 0;
+      const seekTime = frameToVideoSeekTime(startFrame, sFps, vidDur);
+      manualSeekLockUntilRef.current = performance.now() + 450;
+      await seekVideoFrame(video, seekTime);
+      currentFrameRef.current = startFrame;
+      setCurrentFrame(startFrame);
+      setCurrentTime(frameToPhysicsTime(startFrame, physFps));
       autotrackVelocityRef.current = { dx: 0, dy: 0 };
       setAutotrackStatus('Rewound to start. Beginning autotrack...');
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await new Promise((resolve) => setTimeout(resolve, 60));
     }
 
     setIsAutotracking(true);
@@ -719,8 +956,7 @@ export const App: React.FC = () => {
       if (!success || !autotrackLoopRef.current) {
         break;
       }
-      // Small pause for UI rendering
-      await new Promise((resolve) => setTimeout(resolve, 35));
+      await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
     setIsAutotracking(false);
@@ -985,7 +1221,7 @@ export const App: React.FC = () => {
             isSelectingAutotrackFeature={isSelectingAutotrackFeature}
             onSelectFeaturePoint={handleSelectFeaturePoint}
             onCancelSelectFeature={() => setIsSelectingAutotrackFeature(false)}
-            onOpenAutotrack={() => setIsAutotrackOpen(true)}
+            onOpenAutotrack={handleOpenAutotrack}
             duration={duration}
             onSeekToStart={handleSeekToStart}
             onSeekTime={handleSeekTime}
@@ -1002,9 +1238,9 @@ export const App: React.FC = () => {
             currentTime={currentTime}
             duration={duration}
             currentFrame={currentFrame}
-            totalFrames={Math.round(duration * fps)}
+            totalFrames={getMaxStreamFrame(videoDuration, effectiveStreamFps)}
             fps={fps}
-            onChangeFps={setFps}
+            onChangeFps={handleChangeFps}
             onSeekTime={handleSeekTime}
             advanceStep={advanceStep}
             onChangeAdvanceStep={setAdvanceStep}
@@ -1025,7 +1261,7 @@ export const App: React.FC = () => {
             vectorOptions={vectorOptions}
             onToggleVector={handleToggleVector}
             onChangeVectorScale={(s) => setVectorOptions((prev) => ({ ...prev, vectorScale: s }))}
-            onOpenAutotrack={() => setIsAutotrackOpen(true)}
+            onOpenAutotrack={handleOpenAutotrack}
             onExportSnapshot={handleExportSnapshot}
             onOpenStroboscope={() => setIsStroboscopeOpen(true)}
           />
@@ -1098,10 +1334,23 @@ export const App: React.FC = () => {
               onAddToNotebook={handleAddNotebookCard}
               onSelectSampleVideo={(videoId) => {
                 loadExperimentVideo(videoId);
-                handleViewModeChange('split');
+                const sample = ALL_LOCAL_EXPERIMENT_VIDEOS.find((item) => item.id === videoId);
+                if (!sample?.courseTags?.includes('Honors Physics')) {
+                  handleViewModeChange('split');
+                }
               }}
             />
           </div>
+        )}
+
+        {viewMode === 'video-lab' && activeSampleId && (
+          <VideoLabWorkspace
+            sample={ALL_LOCAL_EXPERIMENT_VIDEOS.find((sample) => sample.id === activeSampleId) || ALL_LOCAL_EXPERIMENT_VIDEOS[0]}
+            videoUrl={resolveMediaUrl(videoUrl)}
+            fps={fps}
+            onUploadVideo={handleUploadHonorsVideo}
+            onAddToNotebook={handleAddNotebookCard}
+          />
         )}
 
         {/* Picture-in-Picture Mini Video Player in Graph Mode */}

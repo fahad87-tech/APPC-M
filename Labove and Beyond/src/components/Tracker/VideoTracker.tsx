@@ -58,7 +58,7 @@ interface VideoTrackerProps {
   autotrackConfig: AutotrackConfig;
   lastMatchResult: AutotrackMatchResult | null;
   isSelectingAutotrackFeature: boolean;
-  onSelectFeaturePoint: (px: Point2D) => void;
+  onSelectFeaturePoint: (px: Point2D, customSize?: { width: number; height: number }) => void;
   onCancelSelectFeature?: () => void;
   onOpenAutotrack: () => void;
 }
@@ -103,6 +103,7 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [mousePos, setMousePos] = useState<Point2D | null>(null);
+  const [autotrackDragStart, setAutotrackDragStart] = useState<Point2D | null>(null);
   const [videoDims, setVideoDims] = useState<{ width: number; height: number }>({ width: 960, height: 540 });
   const [dragTarget, setDragTarget] = useState<{
     type: 'ruler_p1' | 'ruler_p2' | 'ruler_tape' | 'origin' | 'origin_rot' | 'point';
@@ -111,6 +112,7 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
     startCoords?: Point2D;
     initialP1?: Point2D;
     initialP2?: Point2D;
+    hasMoved?: boolean;
   } | null>(null);
 
   const [showScaleModal, setShowScaleModal] = useState<boolean>(false);
@@ -121,10 +123,14 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
 
   const handleCloseScale = useCallback(() => {
     setShowScaleModal(false);
-    if (onSelectTool && activeTool === 'ruler') {
+    setAutotrackDragStart(null);
+    if (isSelectingAutotrackFeature && onCancelSelectFeature) {
+      onCancelSelectFeature();
+    }
+    if (onSelectTool && (activeTool === 'ruler' || activeTool === 'origin')) {
       onSelectTool('track');
     }
-  }, [activeTool, onSelectTool]);
+  }, [activeTool, onSelectTool, isSelectingAutotrackFeature, onCancelSelectFeature]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -858,10 +864,10 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
       ctx.restore();
     }
 
-    // 7. Interactive Crosshair Reticle when hovering
+    // 7. Interactive Crosshair Reticle & Autotrack ROI Preview when hovering
     if (mousePos && (activeTool === 'track' || isSelectingAutotrackFeature)) {
       ctx.save();
-      ctx.strokeStyle = isSelectingAutotrackFeature ? '#ef4444' : '#2563eb';
+      ctx.strokeStyle = isSelectingAutotrackFeature ? '#06b6d4' : '#2563eb';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -870,6 +876,29 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
       ctx.moveTo(0, mousePos.y);
       ctx.lineTo(canvas.width, mousePos.y);
       ctx.stroke();
+
+      if (isSelectingAutotrackFeature) {
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#06b6d4';
+        if (
+          autotrackDragStart &&
+          Math.hypot(mousePos.x - autotrackDragStart.x, mousePos.y - autotrackDragStart.y) > 8
+        ) {
+          const rx = Math.min(autotrackDragStart.x, mousePos.x);
+          const ry = Math.min(autotrackDragStart.y, mousePos.y);
+          const rw = Math.max(12, Math.min(80, Math.abs(mousePos.x - autotrackDragStart.x)));
+          const rh = Math.max(12, Math.min(80, Math.abs(mousePos.y - autotrackDragStart.y)));
+          ctx.fillStyle = 'rgba(6, 182, 212, 0.16)';
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.strokeRect(rx, ry, rw, rh);
+        } else {
+          const boxSize = autotrackConfig.templateSize;
+          ctx.fillStyle = 'rgba(6, 182, 212, 0.12)';
+          ctx.fillRect(mousePos.x - boxSize / 2, mousePos.y - boxSize / 2, boxSize, boxSize);
+          ctx.strokeRect(mousePos.x - boxSize / 2, mousePos.y - boxSize / 2, boxSize, boxSize);
+        }
+      }
       ctx.restore();
     }
   }, [
@@ -886,6 +915,7 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
     autotrackConfig,
     lastMatchResult,
     isSelectingAutotrackFeature,
+    autotrackDragStart,
     hoveredPointTime,
     mousePos,
   ]);
@@ -916,9 +946,9 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
     // Only process primary left button for normal tools
     if (e.button !== 0) return;
 
-    // Feature selection for Autotracker
+    // Feature selection for Autotracker (supports single-click or drag-to-box ROI)
     if (isSelectingAutotrackFeature) {
-      onSelectFeaturePoint(coords);
+      setAutotrackDragStart(coords);
       return;
     }
 
@@ -990,17 +1020,25 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
     // Manual Track mode
     if (activeTool === 'track') {
       const activeSeries = seriesList.find((s) => s.id === activeSeriesId) || seriesList[0];
-      // Only drag point if clicking directly on the CURRENT frame's point
+      // Match existing point on the exact current frame by frame index
       const currentPoint = activeSeries?.points.find(
-        (pt) => Math.abs(pt.time - currentTime) < 0.5 / fps
+        (pt) =>
+          pt.frame === currentFrame ||
+          Math.abs((pt.rawTime !== undefined ? pt.rawTime : pt.time) - currentTime) < 0.45 / fps
       );
-      if (currentPoint && Math.hypot(coords.x - currentPoint.px.x, coords.y - currentPoint.px.y) < 14) {
-        setDragTarget({ type: 'point', pointId: currentPoint.id, seriesId: activeSeriesId });
+      if (currentPoint && Math.hypot(coords.x - currentPoint.px.x, coords.y - currentPoint.px.y) < 12) {
+        setDragTarget({
+          type: 'point',
+          pointId: currentPoint.id,
+          seriesId: activeSeries?.id || activeSeriesId,
+          startCoords: coords,
+          hasMoved: false,
+        });
         return;
       }
 
-      // Record point for current frame and step forward
-      onAddPoint(activeSeriesId, coords);
+      // Record point for current frame and advance immediately
+      onAddPoint(activeSeries?.id || activeSeriesId, coords);
       onStepFrame(advanceStep);
     }
   };
@@ -1032,7 +1070,15 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
         const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
         onUpdateOrigin({ ...origin, rotationDeg: deg });
       } else if (dragTarget.type === 'point' && dragTarget.pointId && dragTarget.seriesId) {
-        onUpdatePoint(dragTarget.seriesId, dragTarget.pointId, coords);
+        const moveDist = dragTarget.startCoords
+          ? Math.hypot(coords.x - dragTarget.startCoords.x, coords.y - dragTarget.startCoords.y)
+          : 99;
+        if (dragTarget.hasMoved || moveDist > 3) {
+          if (!dragTarget.hasMoved) {
+            setDragTarget((prev) => (prev ? { ...prev, hasMoved: true } : prev));
+          }
+          onUpdatePoint(dragTarget.seriesId, dragTarget.pointId, coords);
+        }
       }
       return;
     }
@@ -1051,7 +1097,36 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
     onHoverPoint(foundHoverTime);
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e?: React.MouseEvent<HTMLCanvasElement>) => {
+    const releaseCoords = e ? getCanvasCoords(e) : mousePos;
+
+    if (isSelectingAutotrackFeature && autotrackDragStart) {
+      const endCoords = releaseCoords || autotrackDragStart;
+      const dist = Math.hypot(endCoords.x - autotrackDragStart.x, endCoords.y - autotrackDragStart.y);
+      setAutotrackDragStart(null);
+      if (dist > 8) {
+        const clampEven = (val: number) => Math.max(12, Math.min(80, Math.round(val / 2) * 2));
+        const customSize = {
+          width: clampEven(Math.abs(endCoords.x - autotrackDragStart.x)),
+          height: clampEven(Math.abs(endCoords.y - autotrackDragStart.y)),
+        };
+        const center = {
+          x: (autotrackDragStart.x + endCoords.x) / 2,
+          y: (autotrackDragStart.y + endCoords.y) / 2,
+        };
+        onSelectFeaturePoint(center, customSize);
+      } else {
+        onSelectFeaturePoint(endCoords);
+      }
+      return;
+    }
+
+    if (dragTarget?.type === 'point' && !dragTarget.hasMoved && dragTarget.seriesId) {
+      // A click without drag on top of the current frame's marker updates it and still advances frames!
+      onAddPoint(dragTarget.seriesId, releaseCoords || dragTarget.startCoords || { x: 0, y: 0 });
+      onStepFrame(advanceStep);
+    }
+
     if (dragTarget?.type === 'ruler_p2') {
       const len = Math.hypot(scale.p2.x - scale.p1.x, scale.p2.y - scale.p1.y);
       if (len < 15) {
@@ -1094,6 +1169,7 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
           onContextMenu={(e) => e.preventDefault()}
           onMouseLeave={() => {
             setMousePos(null);
+            setAutotrackDragStart(null);
             setDragTarget(null);
             onHoverPoint(null);
           }}
@@ -1112,8 +1188,8 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
           }`}
         />
 
-        {/* Subpixel Loupe Magnifier (Active in Track and Ruler calibration modes) */}
-        {(activeTool === 'track' || activeTool === 'ruler') && mousePos && !isSelectingAutotrackFeature && (
+        {/* Subpixel Loupe Magnifier (Active in Track, Ruler calibration, and Autotrack selection modes) */}
+        {(activeTool === 'track' || activeTool === 'ruler' || isSelectingAutotrackFeature) && mousePos && (
           <LoupeMagnifier
             cursorPos={mousePos}
             videoElement={videoRef.current}
@@ -1294,9 +1370,9 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
 
       {/* Prominent Autotracker Feature Selection Directive Banner */}
       {isSelectingAutotrackFeature && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-amber-500 text-white px-4 py-2 rounded-full shadow-2xl flex items-center gap-3 text-xs font-bold animate-pulse border-2 border-white">
-          <Sparkles className="w-4 h-4" />
-          <span>Click directly on the target object (ball, cart, puck) on video to lock feature</span>
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-amber-500 text-white px-4 py-2 rounded-full shadow-2xl flex items-center gap-3 text-xs font-bold border-2 border-white">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>Click or drag a tight box around the moving object (ball, cart, puck) to lock target</span>
           {onCancelSelectFeature && (
             <button
               onClick={onCancelSelectFeature}
@@ -1310,9 +1386,13 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
 
       {/* Floating Origin Toolbar (when in Origin mode) */}
       {activeTool === 'origin' && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-white/95 px-3.5 py-1.5 rounded-full flex items-center gap-3 shadow-lg border border-slate-300 text-xs text-slate-800">
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-white/95 px-3.5 py-1.5 rounded-2xl flex flex-wrap items-center gap-2.5 shadow-xl border-2 border-blue-400 text-xs text-slate-800 backdrop-blur-md"
+          onClick={(e) => e.stopPropagation()}
+        >
           <span className="font-bold text-blue-700">Coordinate Axes:</span>
           <button
+            type="button"
             onClick={() => onUpdateOrigin({ ...origin, invertX: !origin.invertX })}
             className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded transition font-medium border ${
               origin.invertX
@@ -1326,6 +1406,7 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={() => onUpdateOrigin({ ...origin, invertY: !origin.invertY })}
             className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded transition font-medium border ${
               origin.invertY
@@ -1339,11 +1420,31 @@ export const VideoTracker: React.FC<VideoTrackerProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={() => onUpdateOrigin({ ...origin, rotationDeg: 0 })}
             className="flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition font-medium"
           >
             <RotateCcw className="w-3 h-3 text-amber-600" />
             <span>Reset 0°</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCloseScale}
+            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition shadow-sm"
+            title="Save axes and return to point tracking (Esc)"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>Done (Start Tracking)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCloseScale}
+            className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+            title="Close axes mode and return to tracking"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}

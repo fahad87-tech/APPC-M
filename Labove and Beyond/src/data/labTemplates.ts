@@ -23,15 +23,279 @@ export interface LabWorksheetTemplate {
   relevantFormulas: string[];
   recommendedGraph: {
     yVariable: string;
-    regressionType: 'linear' | 'quadratic' | 'sine';
+    regressionType: 'linear' | 'quadratic' | 'sine' | 'exponential' | 'none';
   };
   questions: LabQuestion[];
 }
 
+const HONORS_QUESTIONS = (
+  phenomenon: string,
+  measurement: string,
+  calculation: string,
+  error: string
+): LabQuestion[] => [
+  {
+    id: 'q-hypothesis',
+    category: 'hypothesis',
+    prompt: `1. Hypothesis: Predict the relationship expected for this ${phenomenon} experiment.`,
+  },
+  {
+    id: 'q-protocol',
+    category: 'calibration',
+    prompt: `2. Setup and calibration: Describe the apparatus, identify the reference scale or instrument, and explain how you will record ${measurement}.`,
+  },
+  {
+    id: 'q-data',
+    category: 'data-analysis',
+    prompt: `3. Data analysis: Enter the measured values, create the recommended graph, and describe the trend or fit.`,
+  },
+  {
+    id: 'q-calculation',
+    category: 'calculation',
+    prompt: `4. Calculation: ${calculation}`,
+  },
+  {
+    id: 'q-error',
+    category: 'error-analysis',
+    prompt: `5. Error analysis: ${error}`,
+  },
+  {
+    id: 'q-conclusion',
+    category: 'conclusion',
+    prompt: `6. Conclusion: State whether the video data supports the model for ${phenomenon}, using evidence from your graph and calculation.`,
+  },
+];
+
+const HONORS_TEMPLATE_SPECS = [
+  {
+    id: 'honors-sound-standing-waves',
+    sampleId: 'honors-standing-air-column',
+    category: 'Honors Physics / Sound Waves',
+    title: 'Honors Lab: Standing Waves in an Air Column',
+    objective: 'Determine wavelength, harmonic number, and the speed of sound from node or antinode spacing.',
+    formula: 'v = fλ; for an open pipe, L = nλ/2; for a closed pipe, L = (2n - 1)λ/4.',
+    graph: { yVariable: 'wavelength', regressionType: 'linear' as const },
+    calculation: 'Use the measured frequency and wavelength to calculate the speed of sound and identify the harmonic.',
+    error: 'Discuss end correction, uncertainty in node locations, temperature, and frequency-reading limits.',
+  },
+  {
+    id: 'honors-sound-resonance',
+    sampleId: 'honors-resonance-tube',
+    category: 'Honors Physics / Sound Waves',
+    title: 'Honors Lab: Resonance Tube and Tuning Forks',
+    objective: 'Compare resonant frequencies with tube length and infer the wavelength of the sound.',
+    formula: 'f = v/λ; adjacent resonance lengths differ by λ/2.',
+    graph: { yVariable: 'resonantFrequency', regressionType: 'linear' as const },
+    calculation: 'Determine the experimental speed of sound from the resonance-length difference.',
+    error: 'Discuss tuning-fork frequency tolerance, resonance-width judgment, and end correction.',
+  },
+  {
+    id: 'honors-sound-doppler',
+    sampleId: 'honors-doppler-effect',
+    category: 'Honors Physics / Sound Waves',
+    title: 'Honors Lab: Doppler Effect',
+    objective: 'Compare observed frequency while a sound source approaches and recedes from the microphone.',
+    formula: 'f_observed = f_source * v/(v ± v_source) for a stationary observer.',
+    graph: { yVariable: 'frequency', regressionType: 'none' as const },
+    calculation: 'Use the approaching and receding frequencies to estimate source speed.',
+    error: 'Discuss background noise, changing source speed, microphone response, and frequency-window selection.',
+  },
+  {
+    id: 'honors-light-reflection',
+    sampleId: 'honors-plane-mirror-reflection',
+    category: 'Honors Physics / Light Waves',
+    title: 'Honors Lab: Law of Reflection',
+    objective: 'Test that the angle of incidence equals the angle of reflection.',
+    formula: 'θ_i = θ_r.',
+    graph: { yVariable: 'reflectionAngle', regressionType: 'linear' as const },
+    calculation: 'Graph θ_r versus θ_i and determine the slope and intercept.',
+    error: 'Discuss line-width uncertainty, mirror alignment, protractor reading, and parallax.',
+  },
+  {
+    id: 'honors-light-refraction',
+    sampleId: 'honors-snells-law',
+    category: 'Honors Physics / Light Waves',
+    title: 'Honors Lab: Snell’s Law and Index of Refraction',
+    objective: 'Determine the refractive index of a transparent material from incident and refracted angles.',
+    formula: 'n_1 sin θ_1 = n_2 sin θ_2.',
+    graph: { yVariable: 'sinRefractedAngle', regressionType: 'linear' as const },
+    calculation: 'Use the slope of sin θ_1 versus sin θ_2 to determine the material index.',
+    error: 'Discuss beam width, angle construction, block faces, and protractor uncertainty.',
+  },
+  {
+    id: 'honors-light-tir',
+    sampleId: 'honors-total-internal-reflection',
+    category: 'Honors Physics / Light Waves',
+    title: 'Honors Lab: Total Internal Reflection',
+    objective: 'Determine the critical angle and relate it to fiber-optic transmission.',
+    formula: 'sin θ_c = n_2/n_1 when light travels from higher to lower index.',
+    graph: { yVariable: 'transmittedIntensity', regressionType: 'none' as const },
+    calculation: 'Estimate the critical angle and calculate the refractive index ratio.',
+    error: 'Discuss the gradual visibility threshold, beam alignment, and surface imperfections.',
+  },
+  {
+    id: 'honors-light-interference',
+    sampleId: 'honors-diffraction-interference',
+    category: 'Honors Physics / Light Waves',
+    title: 'Honors Lab: Diffraction or Double-Slit Interference',
+    objective: 'Determine light wavelength from fringe spacing and the known geometry.',
+    formula: 'd sin θ = mλ; for small angles, y_m ≈ mλL/d.',
+    graph: { yVariable: 'fringePosition', regressionType: 'linear' as const },
+    calculation: 'Use the fringe-order slope to calculate wavelength.',
+    error: 'Discuss fringe-width measurement, screen distance, slit spacing, and ambient light.',
+  },
+  {
+    id: 'honors-electrostatics-charge',
+    sampleId: 'honors-electric-charge-polarization',
+    category: 'Honors Physics / Electric Forces and Fields',
+    title: 'Honors Lab: Charge, Attraction, and Polarization',
+    objective: 'Distinguish attraction, repulsion, polarization, and charge transfer from observations.',
+    formula: 'F = k|q_1q_2|/r².',
+    graph: { yVariable: 'interactionObservation', regressionType: 'none' as const },
+    calculation: 'Classify each interaction and explain it using charge distribution and polarization.',
+    error: 'Discuss humidity, grounding, hidden charge transfer, and the qualitative nature of the observation.',
+  },
+  {
+    id: 'honors-electrostatics-field-map',
+    sampleId: 'honors-electric-field-mapping',
+    category: 'Honors Physics / Electric Forces and Fields',
+    title: 'Honors Lab: Electric-Field Mapping',
+    objective: 'Map equipotential lines and infer electric-field direction and relative strength.',
+    formula: 'E = -ΔV/Δs; electric-field lines are perpendicular to equipotentials.',
+    graph: { yVariable: 'potential', regressionType: 'linear' as const },
+    calculation: 'Calculate local field magnitude from potential differences and spacing.',
+    error: 'Discuss probe placement, conductive-paper uniformity, meter resolution, and interpolation.',
+  },
+  {
+    id: 'honors-capacitor-charging',
+    sampleId: 'honors-capacitor-charging',
+    category: 'Honors Physics / Capacitors',
+    title: 'Honors Lab: Capacitor Charging',
+    objective: 'Measure voltage versus time and determine the RC time constant.',
+    formula: 'V_C(t) = V_0(1 - e^{-t/RC}); τ = RC.',
+    graph: { yVariable: 'capacitorVoltage', regressionType: 'exponential' as const },
+    calculation: 'Fit the charging curve and calculate τ and, when R is known, C.',
+    error: 'Discuss meter sampling rate, resistor tolerance, leakage, wiring resistance, and fit quality.',
+  },
+  {
+    id: 'honors-capacitor-discharging',
+    sampleId: 'honors-capacitor-discharging',
+    category: 'Honors Physics / Capacitors',
+    title: 'Honors Lab: Capacitor Discharging',
+    objective: 'Fit exponential voltage decay and calculate capacitance from the time constant.',
+    formula: 'V_C(t) = V_0e^{-t/RC}; ln(V_C/V_0) = -t/RC.',
+    graph: { yVariable: 'lnCapacitorVoltage', regressionType: 'linear' as const },
+    calculation: 'Use the slope of ln(V_C) versus time to determine τ and C.',
+    error: 'Discuss zero offset, leakage current, timing uncertainty, and the valid voltage range for the fit.',
+  },
+  {
+    id: 'honors-circuits-series-parallel',
+    sampleId: 'honors-series-parallel-circuits',
+    category: 'Honors Physics / Electric Circuits',
+    title: 'Honors Lab: Series and Parallel Resistors',
+    objective: 'Test Ohm’s law and compare measured and predicted equivalent resistance.',
+    formula: 'V = IR; R_series = ΣR; 1/R_parallel = Σ(1/R).',
+    graph: { yVariable: 'voltage', regressionType: 'linear' as const },
+    calculation: 'Find resistance from the V-I slope and compare series and parallel predictions.',
+    error: 'Discuss resistor tolerance, meter loading, contact resistance, and reading resolution.',
+  },
+  {
+    id: 'honors-circuits-kirchhoff',
+    sampleId: 'honors-kirchhoff-loops',
+    category: 'Honors Physics / Electric Circuits',
+    title: 'Honors Lab: Kirchhoff’s Rules',
+    objective: 'Compare measured branch currents and voltage drops with loop and junction equations.',
+    formula: 'ΣI = 0 at a junction; ΣΔV = 0 around a closed loop.',
+    graph: { yVariable: 'current', regressionType: 'none' as const },
+    calculation: 'Use measured values to evaluate both the junction rule and loop rule.',
+    error: 'Discuss meter insertion, source internal resistance, wiring resistance, and sign conventions.',
+  },
+  {
+    id: 'honors-magnetism-wire',
+    sampleId: 'honors-wire-magnetic-field',
+    category: 'Honors Physics / Magnetism',
+    title: 'Honors Lab: Magnetic Field of a Current-Carrying Wire',
+    objective: 'Measure field direction and compare field strength with current and distance.',
+    formula: 'B = μ_0I/(2πr).',
+    graph: { yVariable: 'magneticField', regressionType: 'linear' as const },
+    calculation: 'Test B proportional to I and B proportional to 1/r.',
+    error: 'Discuss Earth’s field, probe alignment, wire geometry, and current stability.',
+  },
+  {
+    id: 'honors-magnetism-solenoid',
+    sampleId: 'honors-solenoid-field',
+    category: 'Honors Physics / Magnetism',
+    title: 'Honors Lab: Solenoid Field versus Current',
+    objective: 'Determine how the field inside a solenoid depends on current and turn density.',
+    formula: 'B = μ_0nI for an ideal long solenoid.',
+    graph: { yVariable: 'magneticField', regressionType: 'linear' as const },
+    calculation: 'Use the B-I slope to estimate μ_0n or compare fields for different turn counts.',
+    error: 'Discuss finite-length effects, probe centering, heating, and magnetic material nearby.',
+  },
+  {
+    id: 'honors-induction-magnet-coil',
+    sampleId: 'honors-magnet-coil-induction',
+    category: 'Honors Physics / Electromagnetic Induction',
+    title: 'Honors Lab: Magnet through a Coil',
+    objective: 'Determine induced-voltage polarity and relate magnitude to the rate of flux change.',
+    formula: 'ε = -N dΦ_B/dt.',
+    graph: { yVariable: 'inducedVoltage', regressionType: 'none' as const },
+    calculation: 'Compare polarity for reversed motion and peak voltage for different speeds.',
+    error: 'Discuss coil resistance, magnet alignment, sampling rate, and speed consistency.',
+  },
+  {
+    id: 'honors-induction-generator',
+    sampleId: 'honors-generator-induction',
+    category: 'Honors Physics / Electromagnetic Induction',
+    title: 'Honors Lab: Generator Induction',
+    objective: 'Relate induced voltage amplitude and frequency to rotation rate.',
+    formula: 'ε(t) = NBAω sin(ωt); ε_max = NBAω.',
+    graph: { yVariable: 'peakVoltage', regressionType: 'linear' as const },
+    calculation: 'Graph peak voltage versus rotation rate and determine proportionality.',
+    error: 'Discuss nonuniform cranking, coil resistance, waveform sampling, and friction.',
+  },
+  {
+    id: 'honors-em-waves-microwave',
+    sampleId: 'honors-microwave-standing-wave',
+    category: 'Honors Physics / Electromagnetic Waves',
+    title: 'Honors Lab: Microwave Wavelength',
+    objective: 'Determine wavelength from the spacing between intensity maxima or minima.',
+    formula: 'Adjacent maxima are separated by λ/2; c = fλ.',
+    graph: { yVariable: 'intensity', regressionType: 'none' as const },
+    calculation: 'Use peak spacing and source frequency to calculate wavelength and compare c.',
+    error: 'Discuss peak-location uncertainty, reflected-wave geometry, and detector resolution.',
+  },
+  {
+    id: 'honors-em-waves-polarization',
+    sampleId: 'honors-em-polarization',
+    category: 'Honors Physics / Electromagnetic Waves',
+    title: 'Honors Lab: Electromagnetic-Wave Polarization',
+    objective: 'Measure intensity as a function of polarizer angle and compare with Malus-type behavior.',
+    formula: 'I = I_0 cos²θ for ideal linear polarization.',
+    graph: { yVariable: 'intensity', regressionType: 'sine' as const },
+    calculation: 'Fit intensity versus angle and identify the maximum, minimum, and angular dependence.',
+    error: 'Discuss polarizer alignment, detector background, angular spacing, and nonideal polarization.',
+  },
+] as const;
+
+const HONORS_TEMPLATES: LabWorksheetTemplate[] = HONORS_TEMPLATE_SPECS.map((spec) => ({
+  id: spec.id,
+  matchingSampleIds: [spec.sampleId],
+  category: spec.category,
+  title: spec.title,
+  course: 'Honors Physics',
+  objectives: [spec.objective, 'Record direct observations or instrument readings from the real video.', 'Support the conclusion with a graph, calculation, and uncertainty discussion.'],
+  theorySummary: `Use the real-video measurements to test the model for ${spec.objective.toLowerCase()}`,
+  relevantFormulas: [spec.formula, 'Percent error = |experimental - accepted| / accepted × 100%.'],
+  recommendedGraph: spec.graph,
+  questions: HONORS_QUESTIONS(spec.category, 'the primary measured variable', spec.calculation, spec.error),
+}));
+
 export const LAB_WORKSHEET_TEMPLATES: LabWorksheetTemplate[] = [
+  ...HONORS_TEMPLATES,
   {
     id: 'lab-uniform-motion',
-    matchingSampleIds: ['fizziq-uniform-ball', 'fizziq-train-uniform', 'fizziq-curling-stone'],
+    matchingSampleIds: ['fizziq-uniform-ball', 'fizziq-train-uniform', 'fizziq-curling'],
     category: '1D Kinematics & Constant Velocity',
     title: 'Lab 1: Uniform Linear Motion & Velocity Verification',
     course: 'AP Physics 1 / Mechanics & Kinematics',
@@ -157,30 +421,21 @@ export const LAB_WORKSHEET_TEMPLATES: LabWorksheetTemplate[] = [
   },
   {
     id: 'lab-parabola',
-    // NOTE: both ids point at the identical FizziQ "Parabole" clip and share the same
-    // auto-calibration (1.00 m ruler at x = 140 px, origin at the ruler base, +Y Up), so the
-    // numeric expected values below are valid for every sample listed here.
-    matchingSampleIds: ['fizziq-parabola', 'fizziq-parabola-cinematique'],
+    matchingSampleIds: ['fizziq-parabola', 'fizziq-parabola-cinematique', 'fizziq-basketball', 'fizziq-tennis'],
     category: '2D Kinematics & Projectile Motion',
     title: 'Lab 3: Two-Dimensional Projectile Motion & Independence of Motions',
-    course: 'AP Physics C: Mechanics / 2D Kinematics (also AP Physics 1 & IB)',
+    course: 'AP Physics 1 / 2D Kinematics',
     objectives: [
       'Demonstrate Galileo\'s principle of the independence of horizontal and vertical motions.',
-      'Show that horizontal velocity vx(t) is constant (ax = 0) while vertical motion accelerates downward at g.',
-      'Determine the launch speed v_0, launch angle \\theta_0, apex maximum height, time of flight and total range.',
-      'Verify the parabolic trajectory y(x) and show that d^2y/dx^2 = -g / v_x^2 is constant (calculus check).',
-      'Compute instantaneous position, velocity and speed at any time, and predict quantities beyond the recorded clip.'
+      'Show that horizontal velocity vx(t) is constant while vertical motion vy(t) accelerates downward at g.',
+      'Determine the launch speed v_0, launch angle \\theta, apex maximum height, and total range.'
     ],
-    theorySummary: 'A 2D projectile under gravity experiences no horizontal acceleration (ax = 0) and uniform vertical acceleration (ay = -g). Hence: x(t) = v_{0x}*t and y(t) = y_0 + v_{0y}*t - 0.5*g*t². Combining these equations eliminates time t, yielding the parabolic path y(x) = y_0 + \\tan(\\theta)*x - \\frac{g}{2(v_0 \\cos\\theta)^2}x². Launch angle is \\theta = \\arctan(v_{0y} / v_{0x}), and initial velocity magnitude is v_0 = \\sqrt{v_{0x}² + v_{0y}²}. Because the horizontal acceleration is exactly zero, the path is a true parabola in space: differentiating y(x) twice gives the constant d²y/dx² = -g / v_x². Note carefully that this is a statement about the SHAPE of the path, not about time: the temporal acceleration is a_y = -g at every instant, including at the apex, where only v_y (not a_y, and not v_x) passes through zero. With calculus, v(t) = dr/dt and a(t) = dv/dt = -g \\hat{j}; integrating the components recovers the kinematic equations, and eliminating t gives the trajectory equation used for the regression check. When the landing surface is not at the launch height, the equal-height shortcuts for time of flight and range no longer apply and the vertical equation must be solved for t first.',
+    theorySummary: 'A 2D projectile under gravity experiences no horizontal acceleration (ax = 0) and uniform vertical acceleration (ay = -g). Hence: x(t) = v_{0x}*t and y(t) = y_0 + v_{0y}*t - 0.5*g*t². Combining these equations eliminates time t, yielding the parabolic path y(x) = y_0 + \\tan(\\theta)*x - \\frac{g}{2(v_0 \\cos\\theta)^2}x². Launch angle is \\theta = \\arctan(v_{0y} / v_{0x}), and initial velocity magnitude is v_0 = \\sqrt{v_{0x}² + v_{0y}²}.',
     relevantFormulas: [
       'v_{0x} = v_0 \\cos\\theta, \\quad v_{0y} = v_0 \\sin\\theta',
       'x(t) = v_{0x}\\cdot t \\implies v_x(t) = \\text{constant}',
       'y(t) = y_0 + v_{0y}\\cdot t - \\frac{1}{2}g\\cdot t^2 \\implies a_y = -g',
-      'y_{\\text{max}} = \\frac{v_{0y}^2}{2g}, \\quad \\text{Range } R = \\frac{v_0^2 \\sin(2\\theta)}{g}',
-      'y(x) = y_0 + \\tan\\theta_0\\,(x - x_0) - \\frac{g\\,(x - x_0)^2}{2v_0^2\\cos^2\\theta_0}, \\quad \\frac{d^2y}{dx^2} = -\\frac{g}{v_x^2}',
-      't_{\\text{apex}} = \\frac{v_{0y}}{g}, \\quad T = \\frac{2v_{0y}}{g} \\text{ (equal heights only)}',
-      '\\text{Unequal heights: } t = \\frac{v_{0y} + \\sqrt{v_{0y}^2 + 2g\\,\\Delta y}}{g}',
-      'v_y^2 = v_{0y}^2 + 2g\\,\\Delta y \\quad \\text{(speed at impact, } \\Delta y < 0\\text{)}'
+      'y_{\\text{max}} = \\frac{v_{0y}^2}{2g}, \\quad \\text{Range } R = \\frac{v_0^2 \\sin(2\\theta)}{g}'
     ],
     recommendedGraph: {
       yVariable: 'trajectory',
@@ -190,164 +445,40 @@ export const LAB_WORKSHEET_TEMPLATES: LabWorksheetTemplate[] = [
       {
         id: 'q-hyp',
         category: 'hypothesis',
-        prompt: '1. Pre-Lab Hypothesis: State Galileo\'s principle of independence of horizontal and vertical motions. Then predict what happens to $v_x$, $v_y$, $a_x$ and $a_y$ as the projectile rises, passes the apex, and falls.',
-        hint: 'Gravity acts only vertically, so can it change $v_x$? At the apex, which of $v_x$, $v_y$, $a_x$, $a_y$ is actually zero?'
+        prompt: '1. Pre-Lab Hypothesis: State Galileo\'s principle of independence of vertical and horizontal motions. What should happen to vx as the projectile ascends to its apex and descends?',
+        hint: 'Does gravity act horizontally?'
       },
       {
         id: 'q-calib',
         category: 'calibration',
-        prompt: '2. Calibration, Frames & Axes: Confirm the scale (1.00 m vertical ruler at x = 140 px). Record the pixel length of the ruler, the resulting px/m factor, the frame rate, and $\\Delta t$ between frames. Where did you place the origin, is $+Y$ up, and is $+X$ flipped to follow the motion? Where did you set $t = 0$?',
-        hint: 'The ball flies right-to-left, so press "+X Left" to keep $v_x > 0$. Set $t = 0$ at the launch frame.'
+        prompt: '2. Calibration & Origin Setup: Confirm your scale calibration (1.00m vertical ruler at x=140). Where did you set the coordinate origin, and is +Y directed upwards?',
+        hint: 'Standard kinematics requires +Y Up to obtain negative gravitational acceleration.'
       },
       {
         id: 'q-graph',
         category: 'data-analysis',
-        prompt: '3. Trajectory & Velocity Analysis: Attach your $y$ vs $x$ trajectory and your $v_x$ and $v_y$ vs $t$ graphs. Confirm that $v_x$ is flat while $v_y$ decreases linearly, and quote both slopes with units and $R^2$.',
-        hint: 'Use "Attach Graph Snapshot" and "Attach Trajectory Snapshot". A flat $v_x$ is the graphical statement that $a_x = 0$.'
+        prompt: '3. Trajectory & Velocity Analysis: Attach both your 2D trajectory path (y vs. x) and your velocity components graph (vx and vy vs. t). Confirm that vx is flat while vy decreases linearly.',
+        hint: 'Use \'Attach Graph Snapshot\' and \'Attach Trajectory Snapshot\'.'
       },
       {
-        id: 'q-g',
+        id: 'q-calc',
         category: 'calculation',
-        prompt: '4. Measuring g: Fit a quadratic $y = At^2 + Bt + C$ to your $y(t)$ data. Report $A$, then compute $g_{\\text{exp}} = 2|A|$ and enter it below.',
-        hint: 'Compare with the accepted $g = 9.81\\ \\text{m/s}^2$ and compute the percent error.',
-        expectedValue: 9.81,
-        unit: 'm/s²',
-        tolerancePercent: 10
-      },
-      {
-        id: 'q-angle',
-        category: 'calculation',
-        prompt: '5. Launch Speed & Angle: Take $v_{0x}$ from the slope of $x(t)$ and $v_{0y}$ from the intercept of $v_y(t)$. Compute $v_0 = \\sqrt{v_{0x}^2 + v_{0y}^2}$ and $\\theta_0 = \\arctan(v_{0y}/v_{0x})$. Enter the launch angle in degrees below.',
-        hint: 'Cross-check the angle independently: the linear coefficient of your $y(x)$ fit equals $\\tan\\theta_0$.',
-        expectedValue: 77.8,
+        prompt: '4. Launch Speed & Angle Determination: Compute the launch angle \\theta in degrees from your initial components v_{0x} and v_{0y}: \\theta = \\arctan(|v_{0y}| / |v_{0x}|).',
+        expectedValue: 55.0,
         unit: 'degrees',
-        tolerancePercent: 15
-      },
-      {
-        id: 'q-apex',
-        category: 'data-analysis',
-        prompt: '6. Apex, Time of Flight & Range: From $v_y(t) = 0$ find $t_{\\text{apex}}$ and the corresponding frame. Read the maximum height from your data and compare it with $h = v_{0y}^2/(2g)$. Then find the time of flight from $y(t) = 0$ and the range from $R = v_x T$, and compare with $R = v_0^2\\sin(2\\theta_0)/g$.',
-        hint: 'Is the acceleration zero at the apex? Which quantity is actually zero there, and what is the speed at the apex?'
-      },
-      {
-        id: 'q-instant',
-        category: 'data-analysis',
-        prompt: '7. Instantaneous & Beyond the Clip: Compute $x$, $y$, $v_x$, $v_y$ and the speed $v$ at one chosen instant (for example $t = 0.633\\ \\text{s}$). Then predict the impact time and the full range by extrapolating to the table surface, which lies $0.515\\ \\text{m}$ below the launch point.',
-        hint: 'Solve $y(t) = -0.515\\ \\text{m}$ for $t$ first, then substitute into $x(t) = v_x t$. The clip ends before impact, so this part is a prediction.'
+        tolerancePercent: 25
       },
       {
         id: 'q-err',
         category: 'error-analysis',
-        prompt: '8. Error Analysis: Compare your measured $a_y$ with $-9.81\\ \\text{m/s}^2$. Estimate the uncertainty in a single position ($\\pm 1$ px) and propagate it to a velocity using $\\Delta v = \\sqrt{2}\\,\\Delta x/\\Delta t$. Estimate the drag force and compare it with the weight $mg$ to justify neglecting air resistance.',
-        hint: 'One pixel is about 2.1 mm at this calibration. Drag grows as $v^2$, so it matters most at launch and landing.'
+        prompt: '5. Comparison of ay with g: From your vy(t) linear regression slope or y(t) quadratic fit, what is your measured vertical acceleration ay? Compare with theoretical -9.81 m/s².',
+        hint: 'Calculate percent discrepancy between |ay| and 9.81 m/s².'
       },
       {
         id: 'q-conc',
         category: 'conclusion',
-        prompt: '9. Scientific Conclusion: Summarise how this experiment validates 2D projectile kinematics and the independence of orthogonal motion components. Cite at least two quantitative comparisons between your measured values and the theoretical predictions.',
-        hint: 'Contrast the behaviour of the horizontal and vertical velocity components, and report your values with uncertainties.'
-      }
-    ]
-  },
-  {
-    id: 'lab-projectiles-sports',
-    // Generic 2D-projectile lab for every other projectile clip in the library. Because these
-    // videos have different geometries, scales and launch angles, NO video-specific numeric
-    // expected value is attached here (only the universal g = 9.81 m/s² check), so a correct
-    // measurement can never be flagged as wrong.
-    matchingSampleIds: [
-      'fizziq-basketball-shot',
-      'fizziq-tennis-shot',
-      'fizziq-football-penalty',
-      'fizziq-javelin-throw',
-      'fizziq-golf-swing',
-      'fizziq-badminton-smash',
-      'fizziq-juggler',
-      'fizziq-toyota-robot',
-      'tracker-ball-toss',
-      'tracker-ball-toss-out',
-      'tracker-cups-clips'
-    ],
-    category: '2D Kinematics & Projectile Motion',
-    title: 'Lab 6: Projectile Motion in Sport — Instantaneous & Extrapolated Analysis',
-    course: 'AP Physics C: Mechanics / 2D Kinematics (also AP Physics 1 & IB)',
-    objectives: [
-      'Separate a real sporting projectile into independent horizontal (constant velocity) and vertical (constant acceleration) components.',
-      'Measure the launch speed, launch angle, apex height, time of flight and range from video analysis.',
-      'Compute instantaneous position, velocity and speed at any time, and predict impact conditions beyond the recorded clip.',
-      'Decide, with a quantitative drag estimate, whether the constant-acceleration model is valid for the chosen sport.'
-    ],
-    theorySummary: 'Every projectile clip in this library is analysed the same way. With air resistance neglected, the only acceleration is gravitational, so the motion separates into a uniform horizontal problem, $x(t) = x_0 + v_{0x}t$ with $v_x$ constant and $a_x = 0$, and a uniformly accelerated vertical problem, $y(t) = y_0 + v_{0y}t - \\frac{1}{2}gt^2$ with $a_y = -g$. The two problems are coupled by the single shared variable $t$. Eliminating time gives the trajectory equation $y(x) = y_0 + \\tan\\theta_0(x - x_0) - \\frac{g(x - x_0)^2}{2v_0^2\\cos^2\\theta_0}$, whose constant second derivative $d^2y/dx^2 = -g/v_x^2$ proves the path is a parabola. The apex is the instant where $v_y = 0$ (not where $a_y = 0$), the time of flight follows from solving $y(t) = y_{\\text{land}}$, and the range is $R = v_xT$. Sports with high speed-to-mass ratios or large frontal area (badminton, a spinning football) will violate the drag-free assumption, and the fit residuals will show it.',
-    relevantFormulas: [
-      'v_{0x} = v_0 \\cos\\theta_0, \\quad v_{0y} = v_0 \\sin\\theta_0, \\quad v_0 = \\sqrt{v_{0x}^2 + v_{0y}^2}',
-      'x(t) = x_0 + v_{0x}t \\implies v_x = \\text{constant}, \\quad a_x = 0',
-      'y(t) = y_0 + v_{0y}t - \\frac{1}{2}gt^2 \\implies a_y = -g',
-      'y(x) = y_0 + \\tan\\theta_0\\,(x - x_0) - \\frac{g\\,(x - x_0)^2}{2v_0^2\\cos^2\\theta_0}, \\quad \\frac{d^2y}{dx^2} = -\\frac{g}{v_x^2}',
-      't_{\\text{apex}} = \\frac{v_{0y}}{g}, \\quad h = \\frac{v_{0y}^2}{2g}',
-      '\\text{Unequal heights: } t = \\frac{v_{0y} + \\sqrt{v_{0y}^2 + 2g\\,\\Delta y}}{g}',
-      'v = \\sqrt{v_x^2 + v_y^2}, \\quad \\theta = \\arctan\\!\\left(\\frac{v_y}{v_x}\\right), \\quad F_{\\text{drag}} = \\tfrac{1}{2}\\rho C_d A v^2'
-    ],
-    recommendedGraph: {
-      yVariable: 'trajectory',
-      regressionType: 'quadratic'
-    },
-    questions: [
-      {
-        id: 'q-hyp',
-        category: 'hypothesis',
-        prompt: '1. Pre-Lab Hypothesis: State the independence principle. Predict the shapes of $x(t)$, $y(t)$, $v_x(t)$ and $v_y(t)$ for your chosen clip, and say whether you expect air resistance to matter for this sport.',
-        hint: 'A small, light, fast projectile (shuttlecock, spinning ball) will show drag effects; a heavy, dense one will not.'
-      },
-      {
-        id: 'q-calib',
-        category: 'calibration',
-        prompt: '2. Calibration, Frames & Axes: Record the frame rate, $\\Delta t$ between frames, the reference object used to set the scale, its real length, and the resulting px/m factor. State the origin you chose, the direction of $+X$ and $+Y$, and where you set $t = 0$.',
-        hint: 'Different clips use different references (basketball rim 3.05 m, football pitch 3.6 m, etc.). Check the library entry.'
-      },
-      {
-        id: 'q-graph',
-        category: 'data-analysis',
-        prompt: '3. Component Analysis: Attach your $y$ vs $x$ trajectory and your $v_x$ and $v_y$ vs $t$ graphs. Quote the slope of $x(t)$, the slope and intercept of $v_y(t)$, and both $R^2$ values. Does $v_x$ stay flat?',
-        hint: 'A systematic downward drift in $v_x$ rather than random scatter is the signature of air resistance.'
-      },
-      {
-        id: 'q-g',
-        category: 'calculation',
-        prompt: '4. Measuring g: Fit $y = At^2 + Bt + C$ to your $y(t)$ data and compute $g_{\\text{exp}} = 2|A|$. Enter it below.',
-        hint: 'A drag-free projectile should return $g$ close to $9.81\\ \\text{m/s}^2$. A low value usually means drag or a scale error.',
-        expectedValue: 9.81,
-        unit: 'm/s²',
-        tolerancePercent: 12
-      },
-      {
-        id: 'q-launch',
-        category: 'data-analysis',
-        prompt: '5. Launch Speed & Angle: Determine $v_{0x}$ and $v_{0y}$ from your regression coefficients, then compute $v_0$ and $\\theta_0$. Cross-check $\\theta_0$ using $\\tan\\theta_0$ from the linear coefficient of your $y(x)$ fit. Do the two routes agree?',
-        hint: 'Report both values with units. The two independent routes to $\\theta_0$ should agree within a few percent.'
-      },
-      {
-        id: 'q-apex',
-        category: 'data-analysis',
-        prompt: '6. Apex, Time of Flight & Range: Find $t_{\\text{apex}}$ from $v_y(t) = 0$ and compare the observed maximum height with $h = v_{0y}^2/(2g)$. Then solve $y(t) = y_{\\text{land}}$ for the time of flight and compute the range. If the launch and landing heights differ, explain why $R = v_0^2\\sin(2\\theta_0)/g$ does not apply.',
-        hint: 'In most sports clips the projectile is launched above the landing surface, so the equal-height shortcuts fail.'
-      },
-      {
-        id: 'q-instant',
-        category: 'data-analysis',
-        prompt: '7. Instantaneous & Beyond the Clip: Choose one instant and compute $x$, $y$, $v_x$, $v_y$ and the speed $v$ there. Then predict the impact time, the impact velocity components and the full range by extrapolating past the end of the clip.',
-        hint: 'Use $v_y^2 = v_{0y}^2 + 2g\\,\\Delta y$ for the impact speed, and check it against your energy calculation.'
-      },
-      {
-        id: 'q-drag',
-        category: 'error-analysis',
-        prompt: '8. Validity of the Model: Estimate the drag force $F_{\\text{drag}} = \\tfrac{1}{2}\\rho C_d A v^2$ at the highest speed in your clip and compare it with the weight $mg$. Do the residuals of your quadratic fit show a systematic curvature? Conclude whether the constant-acceleration model is acceptable for this sport.',
-        hint: 'Use $\\rho_{\\text{air}} = 1.2\\ \\text{kg/m}^3$ and $C_d \\approx 0.47$ for a sphere. Report the ratio $F_{\\text{drag}}/mg$ as a percentage.'
-      },
-      {
-        id: 'q-conc',
-        category: 'conclusion',
-        prompt: '9. Scientific Conclusion: Summarise your measured projectile quantities with uncertainties, state whether the constant-acceleration model describes your clip, and identify the dominant source of error.',
-        hint: 'Support your conclusion with at least two quantitative comparisons against theory.'
+        prompt: '6. Scientific Conclusion: Summarize how this experiment validates 2D projectile kinematics and the independence of orthogonal motion components.',
+        hint: 'Contrast the behavior of the horizontal and vertical velocity vectors.'
       }
     ]
   },
@@ -480,39 +611,20 @@ export const LAB_WORKSHEET_TEMPLATES: LabWorksheetTemplate[] = [
   }
 ];
 
-/** Resolve a template by id so the keyword fallback below survives re-ordering of the list. */
-function templateById(id: string): LabWorksheetTemplate {
-  return LAB_WORKSHEET_TEMPLATES.find((t) => t.id === id) || LAB_WORKSHEET_TEMPLATES[0];
-}
-
 export function getLabTemplateForSample(sampleId: string): LabWorksheetTemplate {
   const found = LAB_WORKSHEET_TEMPLATES.find((t) => t.matchingSampleIds.includes(sampleId));
   if (found) return found;
-  if (sampleId.includes('fall') || sampleId.includes('chute') || sampleId.includes('drop') || sampleId.includes('tossup')) {
-    return templateById('lab-free-fall');
+  if (sampleId.includes('fall') || sampleId.includes('chute') || sampleId.includes('drop')) {
+    return LAB_WORKSHEET_TEMPLATES[1]; // free fall
   }
-  if (sampleId.includes('parabole') || sampleId.includes('parabola')) {
-    return templateById('lab-parabola');
-  }
-  if (
-    sampleId.includes('toss') ||
-    sampleId.includes('projectile') ||
-    sampleId.includes('basket') ||
-    sampleId.includes('tennis') ||
-    sampleId.includes('football') ||
-    sampleId.includes('javelin') ||
-    sampleId.includes('golf') ||
-    sampleId.includes('badminton') ||
-    sampleId.includes('jongleur') ||
-    sampleId.includes('robot')
-  ) {
-    return templateById('lab-projectiles-sports');
+  if (sampleId.includes('parabole') || sampleId.includes('parabola') || sampleId.includes('toss')) {
+    return LAB_WORKSHEET_TEMPLATES[2]; // parabola
   }
   if (sampleId.includes('pendul')) {
-    return templateById('lab-pendulum');
+    return LAB_WORKSHEET_TEMPLATES[3]; // pendulum
   }
   if (sampleId.includes('collision') || sampleId.includes('puck') || sampleId.includes('cart') || sampleId.includes('choc')) {
-    return templateById('lab-collisions');
+    return LAB_WORKSHEET_TEMPLATES[4]; // collisions
   }
-  return templateById('lab-uniform-motion');
+  return LAB_WORKSHEET_TEMPLATES[0]; // default uniform motion
 }

@@ -160,7 +160,7 @@ export interface VariableMeta {
   description: string;
 }
 
-export type ViewMode = 'split' | 'tracker' | 'graph' | 'table' | 'sound' | 'physics-suites' | 'notebook';
+export type ViewMode = 'split' | 'tracker' | 'graph' | 'table' | 'sound' | 'physics-suites' | 'video-lab' | 'notebook';
 
 export interface NotebookCard {
   id: string;
@@ -197,11 +197,15 @@ export interface AutotrackConfig {
 
 export interface AutotrackTemplate {
   imageData: ImageData;
+  anchorImageData?: ImageData;
   width: number;
   height: number;
   centerPx: Point2D;
   frame: number;
   time: number;
+  prevFrameGray?: Float32Array;
+  prevFrameWidth?: number;
+  prevFrameHeight?: number;
 }
 
 export interface AutotrackMatchResult {
@@ -235,10 +239,29 @@ export interface PhysicsExperimentSample {
   description: string;
   videoUrl?: string; // real local or remote video url
   posterUrl?: string; // thumbnail poster url
+  sourceType?: 'local' | 'external';
+  sourceUrl?: string; // attribution or external watch URL
+  license?: string;
+  rightsStatus?: 'verified-license' | 'permission-granted' | 'user-provided' | 'external-reference';
+  sourceAttribution?: string;
+  courseTags?: string[];
+  topicTags?: string[];
+  measurementMethod?: 'tracking' | 'audio' | 'meter' | 'observation' | 'mixed';
+  calibrationInfo?: string;
+  recommendedGraph?: {
+    xVariable: string;
+    yVariable: string;
+    fit?: 'none' | 'linear' | 'quadratic' | 'exponential' | 'sine' | 'power';
+  };
+  labTemplateIds?: string[];
+  availability?: 'ready' | 'planned' | 'upload-required';
+  assetPath?: string;
+  posterAssetPath?: string;
   fps: number;
+  streamFps?: number; // Encoded video stream frame rate if different from real-world physics fps
   defaultMass: number;
   rulerRealLength: number;
-  autoCalibrate: {
+  autoCalibrate?: {
     rulerP1: Point2D;
     rulerP2: Point2D;
     origin: Point2D;
@@ -263,4 +286,3 @@ export interface FrequencyHistoryRecord {
   cents: number; // Pitch offset from nominal note in cents (-50 to +50)
   decibels?: number; // Acoustic loudness level in dB SPL
 }
-
