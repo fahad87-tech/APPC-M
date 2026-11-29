@@ -34,6 +34,7 @@ interface NavbarProps {
   hasPoints: boolean;
   activeSampleId: string | null;
   onOpenVideoLibrary?: () => void;
+  notebookCardCount?: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -50,6 +51,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   hasPoints,
   activeSampleId,
   onOpenVideoLibrary,
+  notebookCardCount = 0,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
@@ -73,7 +75,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="h-14 min-h-[3.5rem] max-h-14 border-b border-slate-200 bg-white px-3 sm:px-4 flex items-center justify-between z-30 shrink-0 select-none shadow-xs overflow-hidden">
+    <header className="h-14 min-h-[3.5rem] max-h-14 border-b border-slate-200 bg-white px-3 sm:px-4 flex items-center justify-between z-30 shrink-0 select-none shadow-xs overflow-hidden print:hidden">
       {/* Brand & Title (FizziQ Blue & Tracker Edition) */}
       <div className="flex items-center gap-2.5 shrink-0">
         <div className="h-9 w-9 rounded-lg bg-blue-600 flex items-center justify-center shadow-sm shrink-0">
@@ -201,8 +203,19 @@ export const Navbar: React.FC<NavbarProps> = ({
           }`}
           title="Digital Lab Notebook: Cahier d'expériences report builder"
         >
-          <BookOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+          <BookOpen className={`w-3.5 h-3.5 shrink-0 ${viewMode === 'notebook' ? 'text-white' : 'text-indigo-500'}`} />
           <span className="hidden 2xl:inline">Notebook</span>
+          {notebookCardCount > 0 && (
+            <span
+              className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                viewMode === 'notebook'
+                  ? 'bg-white/25 text-white'
+                  : 'bg-indigo-100 text-indigo-700'
+              }`}
+            >
+              {notebookCardCount}
+            </span>
+          )}
         </button>
       </div>
 

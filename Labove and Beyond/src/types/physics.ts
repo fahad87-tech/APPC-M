@@ -164,6 +164,7 @@ export type ViewMode = 'split' | 'tracker' | 'graph' | 'table' | 'sound' | 'phys
 
 export interface NotebookCard {
   id: string;
+  labId?: string;
   type: 'hypothesis' | 'protocol' | 'text' | 'snapshot' | 'graph' | 'sound' | 'physics-suite' | 'conclusion';
   title: string;
   content: string;

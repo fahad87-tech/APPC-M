@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   BookOpen,
   Plus,
@@ -18,6 +18,7 @@ import {
   ChevronDown,
   ChevronUp,
   AlertCircle,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   LabNotebookState,
@@ -25,6 +26,7 @@ import {
   TrackSeries,
   CalibrationScale,
   CoordinateOrigin,
+  ViewMode,
 } from '../../types/physics';
 import {
   LAB_WORKSHEET_TEMPLATES,
@@ -40,7 +42,7 @@ interface LabNotebookProps {
   scale: CalibrationScale;
   origin: CoordinateOrigin;
   activeSampleId?: string | null;
-  onJumpToView?: (view: 'split' | 'tracker' | 'graph' | 'sound') => void;
+  onJumpToView?: (view: ViewMode) => void;
   onCaptureGraphSnapshot?: () => {
     imageUrl?: string;
     dataSnippet?: Record<string, string | number>;
@@ -48,6 +50,10 @@ interface LabNotebookProps {
     content: string;
   } | null;
   onCaptureTrajectorySnapshot?: () => string | null;
+}
+
+export function getScopedQuestionKey(templateId: string, questionId: string): string {
+  return `${templateId}::${questionId}`;
 }
 
 export const LabNotebook: React.FC<LabNotebookProps> = ({
@@ -65,16 +71,35 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
   const [activeTemplateId, setActiveTemplateId] = useState<string>(() => {
     if (notebookState.activeLabId) return notebookState.activeLabId;
     if (activeSampleId) return getLabTemplateForSample(activeSampleId).id;
-    return 'lab-uniform-motion';
+    return 'lab-parabola';
   });
 
-  // Current active template
+  // Keep selected worksheet synchronized whenever the loaded experiment or notebook activeLabId changes
+  useEffect(() => {
+    const targetId =
+      notebookState.activeLabId ||
+      (activeSampleId ? getLabTemplateForSample(activeSampleId).id : 'lab-parabola');
+    if (targetId && targetId !== activeTemplateId) {
+      setActiveTemplateId(targetId);
+    }
+  }, [notebookState.activeLabId, activeSampleId, activeTemplateId]);
+
   const currentTemplate: LabWorksheetTemplate = useMemo(() => {
     const found = LAB_WORKSHEET_TEMPLATES.find((t) => t.id === activeTemplateId);
-    return found || getLabTemplateForSample(activeSampleId || 'fizziq-uniform-ball');
+    if (found) return found;
+    return getLabTemplateForSample(activeSampleId || 'fizziq-parabola');
   }, [activeTemplateId, activeSampleId]);
 
-  // Switch template
+  const mechanicsTemplates = useMemo(
+    () => LAB_WORKSHEET_TEMPLATES.filter((t) => !t.id.startsWith('honors-')),
+    []
+  );
+  const honorsTemplates = useMemo(
+    () => LAB_WORKSHEET_TEMPLATES.filter((t) => t.id.startsWith('honors-')),
+    []
+  );
+
+  // Switch template manually from dropdown
   const handleSelectTemplate = (templateId: string) => {
     setActiveTemplateId(templateId);
     const tmpl = LAB_WORKSHEET_TEMPLATES.find((t) => t.id === templateId);
@@ -83,6 +108,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
       ...notebookState,
       activeLabId: templateId,
       title: tmpl.title,
+      courseName: tmpl.course,
       description: tmpl.theorySummary,
     });
   };
@@ -92,21 +118,31 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
     onUpdateNotebook({ ...notebookState, [field]: val });
   };
 
-  // Answer updates
+  // Answer updates (scoped by template ID so labs do not bleed into each other)
   const handleUpdateAnswer = (questionId: string, answer: string) => {
+    const scopedKey = getScopedQuestionKey(currentTemplate.id, questionId);
     const currentAnswers = notebookState.answers || {};
     onUpdateNotebook({
       ...notebookState,
-      answers: { ...currentAnswers, [questionId]: answer },
+      answers: { ...currentAnswers, [scopedKey]: answer },
     });
   };
 
-  // Calculation value updates
-  const handleUpdateStudentValue = (questionId: string, value: number) => {
-    const currentValues = notebookState.studentValues || {};
+  // Calculation value updates (scoped by template ID; clearing resets rather than writing 0)
+  const handleUpdateStudentValue = (questionId: string, rawValue: string) => {
+    const scopedKey = getScopedQuestionKey(currentTemplate.id, questionId);
+    const nextValues = { ...(notebookState.studentValues || {}) };
+    if (rawValue.trim() === '') {
+      delete nextValues[scopedKey];
+    } else {
+      const parsed = parseFloat(rawValue);
+      if (!isNaN(parsed)) {
+        nextValues[scopedKey] = parsed;
+      }
+    }
     onUpdateNotebook({
       ...notebookState,
-      studentValues: { ...currentValues, [questionId]: value },
+      studentValues: nextValues,
     });
   };
 
@@ -131,15 +167,16 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
 
     const newCard: NotebookCard = {
       id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      labId: currentTemplate.id,
       type,
       title: customTitle || titles[type],
       content:
         customContent ||
         (type === 'hypothesis'
-          ? 'We hypothesize that the motion conforms to our kinematic theoretical model.'
+          ? 'We hypothesize that the motion conforms to our theoretical model.'
           : type === 'conclusion'
-          ? 'The experimental data supports the physical law within experimental uncertainty.'
-          : 'Document your observations, protocol details, or mathematical notes here.'),
+          ? 'The experimental data supports the physical model within experimental uncertainty.'
+          : 'Write your observations, measurements, or derivation notes here...'),
       imageUrl,
       dataSnippet: snippet,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -151,6 +188,13 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
     });
   };
 
+  const handleUpdateCard = (id: string, patch: Partial<Pick<NotebookCard, 'title' | 'content'>>) => {
+    onUpdateNotebook({
+      ...notebookState,
+      cards: notebookState.cards.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    });
+  };
+
   // Delete Card
   const handleDeleteCard = (id: string) => {
     onUpdateNotebook({
@@ -159,7 +203,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
     });
   };
 
-  // 1-Click Attach Graph Snapshot
+  // 1-Click Attach Graph Snapshot (with offscreen fallback built in App.tsx)
   const handleAttachGraph = () => {
     if (onCaptureGraphSnapshot) {
       const snap = onCaptureGraphSnapshot();
@@ -193,50 +237,71 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
     const totalPts = seriesList.reduce((sum, s) => sum + s.points.length, 0);
     const snippet: Record<string, string | number> = {
       'Tracked Points': totalPts,
-      'Ruler Reference': `${scale.distanceInMeters} m (${scale.unit})`,
+      'Ruler Reference': `${scale.distanceInMeters} ${scale.unit || 'm'}`,
       'Coordinate Axes': `${origin.invertX ? '+X Left' : '+X Right'}, ${origin.invertY ? '+Y Up' : '+Y Down'}`,
     };
     handleAddCard(
       'snapshot',
       `Trajectory Snapshot: ${currentTemplate.title}`,
-      `Video frame capture showing spatial path and tracked particle reticles.`,
+      `Video frame capture showing tracked positions (${totalPts} points) and calibrated coordinate axes.`,
       imgDataUrl,
       snippet
     );
   };
 
-  // 1-Click Attach Data Table Summary
+  // 1-Click Attach Multi-Series Data Table Summary
   const handleAttachDataTable = () => {
-    const activeSeries = seriesList[0];
-    const pts = activeSeries ? activeSeries.points : [];
-    if (pts.length === 0) {
+    const trackedSeries = seriesList.filter((s) => s.points.length > 0);
+    if (trackedSeries.length === 0) {
       handleAddCard(
         'text',
-        'Data Table Summary (Empty)',
-        'No points tracked yet. Use the Tracker to record coordinates before embedding a summary table.'
+        'Data Table Summary (No Points Tracked Yet)',
+        'Track points on the video first, then click + Data Table to log velocities, momenta, and energies.'
       );
       return;
     }
-    const xVals = pts.map((p) => p.x);
-    const yVals = pts.map((p) => p.y);
-    const vVals = pts.map((p) => p.v || 0);
-    const maxV = Math.max(...vVals);
-    const timeSpan = pts[pts.length - 1].time - pts[0].time;
 
-    const snippet: Record<string, string | number> = {
-      'Total Data Points': pts.length,
-      'Time Duration': `${timeSpan.toFixed(3)} s`,
-      'Min X': `${Math.min(...xVals).toFixed(3)} m`,
-      'Max X': `${Math.max(...xVals).toFixed(3)} m`,
-      'Min Y': `${Math.min(...yVals).toFixed(3)} m`,
-      'Max Y': `${Math.max(...yVals).toFixed(3)} m`,
-      'Peak Speed': `${maxV.toFixed(3)} m/s`,
-    };
+    const snippet: Record<string, string | number> = {};
+    const summaryLines: string[] = [];
+
+    trackedSeries.forEach((s) => {
+      const pts = s.points;
+      const t0 = pts[0].time;
+      const t1 = pts[pts.length - 1].time;
+      const xVals = pts.map((p) => p.x);
+      const yVals = pts.map((p) => p.y);
+      const vVals = pts.map((p) => p.v ?? 0);
+      const vxPts = pts.filter((p) => p.vx !== undefined);
+      const pVals = pts.map((p) => p.p ?? 0);
+      const ekVals = pts.map((p) => p.kineticEnergy ?? 0);
+
+      const maxV = Math.max(...vVals);
+      const maxP = Math.max(...pVals);
+      const maxEk = Math.max(...ekVals);
+      const dx = Math.max(...xVals) - Math.min(...xVals);
+      const dy = Math.max(...yVals) - Math.min(...yVals);
+
+      const prefix = trackedSeries.length > 1 ? `${s.name} ` : '';
+      snippet[`${prefix}Points`] = `${pts.length} (m=${s.mass} kg)`;
+      snippet[`${prefix}Time Δt`] = `${(t1 - t0).toFixed(3)} s`;
+      snippet[`${prefix}Span Δx / Δy`] = `${dx.toFixed(3)} / ${dy.toFixed(3)} m`;
+      snippet[`${prefix}Peak Speed`] = `${maxV.toFixed(3)} m/s`;
+      if (maxP > 0) snippet[`${prefix}Peak |p|`] = `${maxP.toFixed(3)} kg·m/s`;
+      if (maxEk > 0) snippet[`${prefix}Peak Ek`] = `${maxEk.toFixed(3)} J`;
+
+      const vxRange =
+        vxPts.length > 0
+          ? `vx from ${vxPts[0].vx!.toFixed(2)} to ${vxPts[vxPts.length - 1].vx!.toFixed(2)} m/s`
+          : `Δx = ${dx.toFixed(3)} m`;
+      summaryLines.push(
+        `${s.name}: ${pts.length} pts (t = ${t0.toFixed(3)}–${t1.toFixed(3)} s, ${vxRange}, v_max = ${maxV.toFixed(2)} m/s).`
+      );
+    });
 
     handleAddCard(
       'text',
-      `Data Summary Table: ${activeSeries.name}`,
-      `Tabulated kinematics metrics collected from ${pts.length} frames between t = ${pts[0].time.toFixed(3)}s and t = ${pts[pts.length - 1].time.toFixed(3)}s.`,
+      `Data Summary Table: ${trackedSeries.map((s) => s.name).join(' & ')}`,
+      summaryLines.join('\n'),
       undefined,
       snippet
     );
@@ -267,33 +332,34 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
     md += `${currentTemplate.theorySummary}\n\n`;
     md += `**Key Equations:**\n`;
     currentTemplate.relevantFormulas.forEach((f) => {
-      md += `- $${f}$\n`;
+      md += `- $$${f}$$\n`;
     });
     md += `\n`;
 
     md += `## 3. Experimental Calibration & Setup\n`;
-    md += `- **Reference Scale:** ${scale.distanceInMeters} m (${scale.unit})\n`;
+    md += `- **Reference Scale:** ${scale.distanceInMeters} ${scale.unit || 'm'}\n`;
     md += `- **Tracked Series Count:** ${seriesList.length}\n`;
     md += `- **Total Measured Points:** ${seriesList.reduce((sum, s) => sum + s.points.length, 0)}\n\n`;
 
     md += `## 4. Guided Inquiry Questions & Student Answers\n\n`;
     currentTemplate.questions.forEach((q) => {
+      const scopedKey = getScopedQuestionKey(currentTemplate.id, q.id);
       md += `### ${q.prompt}\n\n`;
-      const ans = (notebookState.answers && notebookState.answers[q.id]) || '';
+      const ans = (notebookState.answers && notebookState.answers[scopedKey]) || '';
       md += `${ans ? ans : '*(No answer provided)*'}\n\n`;
 
       if (q.category === 'calculation' && q.expectedValue !== undefined) {
-        const val = notebookState.studentValues && notebookState.studentValues[q.id];
+        const val = notebookState.studentValues && notebookState.studentValues[scopedKey];
         if (val !== undefined && val !== null) {
-          const err = (Math.abs(val - q.expectedValue) / q.expectedValue) * 100;
-          md += `**Calculated Value:** ${val} ${q.unit || ''} (Expected: ${q.expectedValue} ${q.unit || ''}, Percent Error: ${err.toFixed(2)}%)\n\n`;
+          const err = (Math.abs(val - q.expectedValue) / Math.abs(q.expectedValue || 1)) * 100;
+          md += `**Measured Value:** ${val} ${q.unit || ''} (Reference: ${q.expectedValue} ${q.unit || ''}, Difference: ${err.toFixed(2)}%)\n\n`;
         }
       }
     });
 
-    if (notebookState.cards.length > 0) {
+    if (visibleCards.length > 0) {
       md += `## 5. Experimental Data & Evidence Cards\n\n`;
-      notebookState.cards.forEach((card, idx) => {
+      visibleCards.forEach((card, idx) => {
         md += `### ${idx + 1}. ${card.title} (${card.type.toUpperCase()})\n\n`;
         md += `${card.content}\n\n`;
         if (card.dataSnippet) {
@@ -310,19 +376,39 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(notebookState.title || currentTemplate.title).toLowerCase().replace(/\s+/g, '_')}_lab_report.md`;
+    a.download = `${(notebookState.title || currentTemplate.title).toLowerCase().replace(/[^a-z0-9]+/g, '_')}_lab_report.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
+  const visibleCards = useMemo(
+    () =>
+      notebookState.cards.filter(
+        (c) => !c.labId || c.labId === currentTemplate.id
+      ),
+    [notebookState.cards, currentTemplate.id]
+  );
+
   const totalPoints = seriesList.reduce((sum, s) => sum + s.points.length, 0);
+  const backTargetView: ViewMode = currentTemplate.id.startsWith('honors-') ? 'video-lab' : 'split';
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-slate-100 overflow-y-auto font-sans print:bg-white print:p-0">
+    <div className="flex-1 flex flex-col h-full bg-slate-100 overflow-y-auto font-sans print:bg-white print:p-0 print:h-auto print:overflow-visible">
       {/* Top Action Bar (Hidden in Print) */}
-      <div className="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 shadow-xs print:hidden">
+      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 shadow-xs print:hidden">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-xs">
+          {onJumpToView && (
+            <button
+              type="button"
+              onClick={() => onJumpToView(backTargetView)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold transition shadow-2xs"
+              title="Return to Video Tracker / Lab Workspace"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Back to Lab</span>
+            </button>
+          )}
+          <div className="h-9 w-9 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-xs shrink-0">
             <BookOpen className="w-5 h-5" />
           </div>
           <div>
@@ -335,8 +421,8 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
                 {totalPoints} Points Logged
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 font-medium">
-              Curriculum-aligned physics investigation: Hypotheses, Guided Questions, Graph Snapshots & Error Analysis
+            <p className="text-[11px] text-slate-500 font-medium hidden md:block">
+              Curriculum-aligned physics investigation: Guided Questions, Graph Snapshots & Data Analysis
             </p>
           </div>
         </div>
@@ -347,15 +433,24 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
           <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
             <GraduationCap className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <select
-              value={activeTemplateId}
+              value={currentTemplate.id}
               onChange={(e) => handleSelectTemplate(e.target.value)}
-              className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+              className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer max-w-[230px]"
             >
-              {LAB_WORKSHEET_TEMPLATES.map((tmpl) => (
-                <option key={tmpl.id} value={tmpl.id}>
-                  {tmpl.title}
-                </option>
-              ))}
+              <optgroup label="Mechanics & AP Physics Labs">
+                {mechanicsTemplates.map((tmpl) => (
+                  <option key={tmpl.id} value={tmpl.id}>
+                    {tmpl.title}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Honors Waves, Optics & E&M Labs">
+                {honorsTemplates.map((tmpl) => (
+                  <option key={tmpl.id} value={tmpl.id}>
+                    {tmpl.title}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
 
@@ -397,7 +492,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
               type="button"
               onClick={() => handleAddCard('text')}
               className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold text-slate-700 hover:bg-slate-200 transition"
-              title="Add general text or observation notes card"
+              title="Add editable observation or hypothesis notes card"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Notes</span>
@@ -449,8 +544,11 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
               value={notebookState.title || currentTemplate.title}
               onChange={(e) => handleUpdateField('title', e.target.value)}
               placeholder="Lab Experiment Title"
-              className="text-2xl md:text-3xl font-extrabold text-slate-900 w-full focus:outline-none focus:ring-1 focus:ring-blue-600 rounded px-1 -ml-1"
+              className="text-2xl md:text-3xl font-extrabold text-slate-900 w-full focus:outline-none focus:ring-1 focus:ring-blue-600 rounded px-1 -ml-1 print:hidden"
             />
+            <h2 className="hidden print:block text-2xl font-extrabold text-slate-900">
+              {notebookState.title || currentTemplate.title}
+            </h2>
 
             {/* Student & Course Metadata Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mt-5 pt-4 border-t border-slate-100 text-xs">
@@ -528,7 +626,9 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
               {currentTemplate.objectives.map((obj, idx) => (
                 <li key={idx} className="flex items-start gap-2.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="font-medium">{obj}</span>
+                  <span className="font-medium leading-snug">
+                    <MathRenderer content={obj} />
+                  </span>
                 </li>
               ))}
             </ul>
@@ -536,7 +636,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
         </div>
 
         {/* Theoretical Background & Equations Card */}
-        <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-sm">
+        <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-sm print:shadow-none">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <h2 className="text-sm md:text-base font-extrabold text-slate-900 uppercase tracking-wide">
@@ -561,15 +661,17 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
               <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-4 md:p-5 flex flex-col gap-2.5">
                 <span className="font-bold text-blue-950 text-xs md:text-sm flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  Fundamental Governing Equations (Rendered with KaTeX):
+                  Fundamental Governing Equations:
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mt-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
                   {currentTemplate.relevantFormulas.map((formula, idx) => (
                     <div
                       key={idx}
-                      className="bg-white p-3 rounded-xl border border-blue-200 shadow-xs flex items-center justify-center text-center overflow-x-auto"
+                      className="bg-white p-3 rounded-xl border border-blue-200 shadow-xs overflow-x-auto"
                     >
-                      <MathRenderer content={formula} block className="text-sm md:text-base font-bold text-slate-900" />
+                      <div className="w-fit mx-auto">
+                        <MathRenderer content={formula} block className="text-xs md:text-sm font-bold text-slate-900" />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -601,7 +703,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
         </div>
 
         {/* Guided Inquiry Questions & Student Answer Spaces */}
-        <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-sm flex flex-col gap-6">
+        <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-sm flex flex-col gap-6 print:shadow-none">
           <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
@@ -618,18 +720,19 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
 
           <div className="flex flex-col gap-5">
             {currentTemplate.questions.map((q) => {
-              const studentAnswer = (notebookState.answers && notebookState.answers[q.id]) || '';
-              const studentValue = notebookState.studentValues && notebookState.studentValues[q.id];
+              const scopedKey = getScopedQuestionKey(currentTemplate.id, q.id);
+              const studentAnswer = (notebookState.answers && notebookState.answers[scopedKey]) || '';
+              const studentValue = notebookState.studentValues && notebookState.studentValues[scopedKey];
               const hasCalc = q.category === 'calculation' && q.expectedValue !== undefined;
               const percentError =
                 hasCalc && studentValue !== undefined && studentValue !== null
-                  ? (Math.abs(studentValue - q.expectedValue!) / q.expectedValue!) * 100
+                  ? (Math.abs(studentValue - q.expectedValue!) / Math.abs(q.expectedValue! || 1)) * 100
                   : null;
 
               return (
                 <div
-                  key={q.id}
-                  className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex flex-col gap-3 transition-colors hover:border-blue-300"
+                  key={scopedKey}
+                  className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex flex-col gap-3 transition-colors hover:border-blue-300 break-inside-avoid"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="text-sm md:text-base font-bold text-slate-800 leading-snug">
@@ -647,14 +750,19 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
                     </div>
                   )}
 
-                  {/* Student Answer Text Area */}
+                  {/* Student Answer Text Area (hidden during print) */}
                   <textarea
                     rows={4}
                     value={studentAnswer}
                     onChange={(e) => handleUpdateAnswer(q.id, e.target.value)}
                     placeholder="Enter your scientific explanation, mathematical derivation, or interpretation here..."
-                    className="w-full p-3.5 rounded-lg bg-white border border-slate-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition leading-relaxed resize-y"
+                    className="w-full p-3.5 rounded-lg bg-white border border-slate-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition leading-relaxed resize-y print:hidden"
                   />
+
+                  {/* Unclipped Printed Answer View */}
+                  <div className="hidden print:block w-full p-3 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 whitespace-pre-wrap min-h-[3.5rem] leading-relaxed">
+                    {studentAnswer || ' '}
+                  </div>
 
                   {/* Quantitative Calculation Box (if question is calculation type) */}
                   {hasCalc && (
@@ -666,7 +774,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
                           type="number"
                           step="0.01"
                           value={studentValue !== undefined && studentValue !== null ? studentValue : ''}
-                          onChange={(e) => handleUpdateStudentValue(q.id, parseFloat(e.target.value) || 0)}
+                          onChange={(e) => handleUpdateStudentValue(q.id, e.target.value)}
                           placeholder="e.g. 9.75"
                           className="w-24 px-2 py-1 bg-slate-50 border border-slate-300 rounded font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                         />
@@ -676,7 +784,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
                       {percentError !== null && (
                         <div className="flex items-center gap-2">
                           <span className="text-slate-500 text-xs">
-                            Expected: <strong className="text-slate-700">{q.expectedValue} {q.unit}</strong>
+                            Reference: <strong className="text-slate-700">{q.expectedValue} {q.unit}</strong>
                           </span>
                           <span
                             className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 border ${
@@ -686,7 +794,7 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
                             }`}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Error: {percentError.toFixed(2)}%</span>
+                            <span>Diff: {percentError.toFixed(1)}%</span>
                           </span>
                         </div>
                       )}
@@ -699,14 +807,14 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
         </div>
 
         {/* Attached Evidence, Graphs, and Snapshots Grid */}
-        <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-sm flex flex-col gap-5">
+        <div className="bg-white rounded-2xl p-6 md:p-8 border border-slate-200 shadow-sm flex flex-col gap-5 print:shadow-none">
           <div className="border-b border-slate-200 pb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
                 📊 Attached Graphs, Trajectories & Evidence Cards
               </h2>
               <span className="text-xs font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                {notebookState.cards.length} Attachments
+                {visibleCards.length} Attachments
               </span>
             </div>
 
@@ -715,75 +823,111 @@ export const LabNotebook: React.FC<LabNotebookProps> = ({
               className="text-xs font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 print:hidden"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Attach New</span>
+              <span>Attach Graph</span>
             </button>
           </div>
 
-          {notebookState.cards.length === 0 ? (
+          {visibleCards.length === 0 ? (
             <div className="py-10 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-300 flex flex-col items-center justify-center gap-2">
               <LineChart className="w-8 h-8 opacity-40 text-slate-400" />
-              <p className="text-xs font-semibold text-slate-600">No graphs or snapshots attached yet</p>
+              <p className="text-xs font-semibold text-slate-600">No graphs or snapshots attached for this lab yet</p>
               <p className="text-[11px] text-slate-400 max-w-sm">
-                Click <strong>+ Graph</strong> or <strong>+ Trajectory</strong> at the top to capture your live measurements and embed them into this lab worksheet.
+                Click <strong>+ Graph</strong>, <strong>+ Trajectory</strong>, <strong>+ Data Table</strong>, or <strong>Notes</strong> at the top to embed live measurements and findings into this lab worksheet.
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {notebookState.cards.map((card) => (
-                <div
-                  key={card.id}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition flex flex-col"
-                >
-                  {/* Card Image Preview (if present) */}
-                  {card.imageUrl && (
-                    <div className="relative w-full h-44 bg-slate-900 flex items-center justify-center overflow-hidden border-b border-slate-100">
-                      <img
-                        src={card.imageUrl}
-                        alt={card.title}
-                        className="w-full h-full object-contain"
-                      />
-                      <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white font-mono text-[10px] backdrop-blur-xs">
-                        {card.type.toUpperCase()}
-                      </span>
-                    </div>
-                  )}
+              {visibleCards.map((card) => {
+                const isEditableText =
+                  card.type === 'text' ||
+                  card.type === 'hypothesis' ||
+                  card.type === 'protocol' ||
+                  card.type === 'conclusion';
 
-                  {/* Card Content */}
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <div>
-                      <div className="flex items-start justify-between gap-2 mb-1">
-                        <h4 className="text-xs font-bold text-slate-800">{card.title}</h4>
-                        <button
-                          onClick={() => handleDeleteCard(card.id)}
-                          className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition print:hidden"
-                          title="Remove card"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <div className="text-xs text-slate-600 leading-relaxed">
-                        <MathRenderer content={card.content} />
-                      </div>
-                    </div>
-
-                    {/* Data Snippet Table */}
-                    {card.dataSnippet && (
-                      <div className="bg-slate-50 rounded-lg p-2 border border-slate-100 text-[11px] grid grid-cols-2 gap-1.5 font-mono">
-                        {Object.entries(card.dataSnippet).map(([k, v]) => (
-                          <div key={k} className="flex items-center justify-between gap-2">
-                            <span className="text-slate-500">{k}:</span>
-                            <span className="font-bold text-slate-800 truncate">{String(v)}</span>
-                          </div>
-                        ))}
+                return (
+                  <div
+                    key={card.id}
+                    className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition flex flex-col break-inside-avoid"
+                  >
+                    {/* Card Image Preview (white canvas backdrop for graphs, dark backdrop for video snapshots) */}
+                    {card.imageUrl && (
+                      <div
+                        className={`relative w-full h-52 flex items-center justify-center overflow-hidden border-b border-slate-200 ${
+                          card.type === 'graph' ? 'bg-white p-1.5' : 'bg-slate-900'
+                        }`}
+                      >
+                        <img
+                          src={card.imageUrl}
+                          alt={card.title}
+                          className="w-full h-full object-contain"
+                        />
+                        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px] backdrop-blur-xs">
+                          {card.type.toUpperCase()}
+                        </span>
                       </div>
                     )}
 
-                    <div className="text-[10px] text-slate-400 font-mono text-right border-t border-slate-100 pt-2">
-                      Logged at {card.timestamp}
+                    {/* Card Content */}
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          {isEditableText ? (
+                            <input
+                              type="text"
+                              value={card.title}
+                              onChange={(e) => handleUpdateCard(card.id, { title: e.target.value })}
+                              className="text-xs font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded px-2 py-1 w-full focus:outline-none focus:ring-1 focus:ring-blue-500 print:border-none print:bg-transparent print:p-0"
+                            />
+                          ) : (
+                            <h4 className="text-xs font-bold text-slate-800">{card.title}</h4>
+                          )}
+                          <button
+                            onClick={() => handleDeleteCard(card.id)}
+                            className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0 print:hidden"
+                            title="Remove card"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {isEditableText ? (
+                          <>
+                            <textarea
+                              rows={3}
+                              value={card.content}
+                              onChange={(e) => handleUpdateCard(card.id, { content: e.target.value })}
+                              className="w-full text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:ring-1 focus:ring-blue-500 leading-relaxed resize-y print:hidden"
+                            />
+                            <div className="hidden print:block text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                              {card.content}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-xs text-slate-600 leading-relaxed">
+                            <MathRenderer content={card.content} />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Data Snippet Table */}
+                      {card.dataSnippet && Object.keys(card.dataSnippet).length > 0 && (
+                        <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100 text-[11px] flex flex-col gap-1 font-mono">
+                          {Object.entries(card.dataSnippet).map(([k, v]) => (
+                            <div key={k} className="flex items-center justify-between gap-3">
+                              <span className="text-slate-500">{k}:</span>
+                              <span className="font-bold text-slate-800 text-right">{String(v)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="text-[10px] text-slate-400 font-mono text-right border-t border-slate-100 pt-2">
+                        Logged at {card.timestamp}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

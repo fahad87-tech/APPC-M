@@ -39,38 +39,24 @@ import {
   videoTimeToFrame,
 } from './utils/frameTiming';
 import { exportToCsv, exportToExcel, exportToJson } from './utils/exportUtils';
-import { getLabTemplateForSample } from './data/labTemplates';
-import { Play, Pause, ChevronLeft, ChevronRight, X, Sparkles, GripHorizontal } from 'lucide-react';
+import { getLabTemplateForSample, LAB_WORKSHEET_TEMPLATES } from './data/labTemplates';
+import { renderOffscreenGraphSnapshot } from './utils/notebookGraphCapture';
+import { Play, Pause, ChevronLeft, ChevronRight, X, Sparkles, GripHorizontal, BookOpen } from 'lucide-react';
+
+const DEFAULT_NOTEBOOK_TEMPLATE = getLabTemplateForSample('fizziq-parabola');
 
 const INITIAL_NOTEBOOK: LabNotebookState = {
-  title: 'Lab 3: Two-Dimensional Projectile Motion & Independence of Motions',
+  title: DEFAULT_NOTEBOOK_TEMPLATE.title,
   author: 'Physics Student',
+  courseName: DEFAULT_NOTEBOOK_TEMPLATE.course,
   date: new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
   }),
-  description:
-    'Investigation of 2D parabolic motion, horizontal velocity invariance, and vertical gravitational acceleration.',
-  activeLabId: 'lab-parabola',
-  cards: [
-    {
-      id: 'card-init-1',
-      type: 'hypothesis',
-      title: 'Research Hypothesis',
-      content:
-        'For an object undergoing projectile motion under Earth gravity (neglecting air drag), the horizontal velocity vx(t) remains invariant while the vertical acceleration ay(t) remains constant and equal to g = -9.81 m/s².',
-      timestamp: '09:00',
-    },
-    {
-      id: 'card-init-2',
-      type: 'protocol',
-      title: 'Experimental Protocol & Apparatus',
-      content:
-        '1. High-speed video recording at calibrated frame rate (30 or 60 FPS).\n2. Scale calibration using a 1-meter reference length.\n3. Coordinate system origin set at launch point with upward Y positive.\n4. Automatic cross-correlation tracking with adaptive template evolution.',
-      timestamp: '09:05',
-    },
-  ],
+  description: DEFAULT_NOTEBOOK_TEMPLATE.theorySummary,
+  activeLabId: DEFAULT_NOTEBOOK_TEMPLATE.id,
+  cards: [],
 };
 
 const INITIAL_SCALE: CalibrationScale = {
@@ -170,6 +156,8 @@ export const App: React.FC = () => {
   const [isVideoLibraryOpen, setIsVideoLibraryOpen] = useState<boolean>(false);
   const [isStroboscopeOpen, setIsStroboscopeOpen] = useState<boolean>(false);
   const [notebookState, setNotebookState] = useState<LabNotebookState>(INITIAL_NOTEBOOK);
+  const [notebookToast, setNotebookToast] = useState<string | null>(null);
+  const notebookToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Autotracker state
   const [isAutotrackOpen, setIsAutotrackOpen] = useState<boolean>(false);
@@ -612,6 +600,7 @@ export const App: React.FC = () => {
       ...prev,
       activeLabId: labTemplate.id,
       title: labTemplate.title,
+      courseName: labTemplate.course,
       description: labTemplate.theorySummary,
     }));
 
@@ -982,13 +971,21 @@ export const App: React.FC = () => {
   const handleAddNotebookCard = (card: Omit<NotebookCard, 'id' | 'timestamp'>) => {
     const newCard: NotebookCard = {
       ...card,
+      labId: card.labId ?? notebookState.activeLabId,
       id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
     setNotebookState((prev) => ({
       ...prev,
-      cards: [...prev.cards, newCard],
+      cards: [newCard, ...prev.cards],
     }));
+    if (notebookToastTimerRef.current) {
+      clearTimeout(notebookToastTimerRef.current);
+    }
+    setNotebookToast(`Saved "${card.title}" to Lab Notebook`);
+    notebookToastTimerRef.current = setTimeout(() => {
+      setNotebookToast(null);
+    }, 3000);
   };
 
   const handleExportExcel = () => {
@@ -1016,22 +1013,47 @@ export const App: React.FC = () => {
     const chartCanvas = (document.querySelector('canvas[role="img"]') ||
       document.querySelector('.chartjs-render-monitor') ||
       document.querySelector('.flex-1 canvas')) as HTMLCanvasElement | null;
+    const isVisibleInDom = Boolean(
+      chartCanvas &&
+        chartCanvas.offsetParent !== null &&
+        chartCanvas.width > 10 &&
+        chartCanvas.height > 10
+    );
     const activeS = seriesList.find((s) => s.id === activeSeriesId) || seriesList[0];
     const totalPts = activeS?.points.length || 0;
-    const imgUrl = chartCanvas && chartCanvas.width > 0 ? chartCanvas.toDataURL('image/png') : undefined;
 
-    return {
-      title: `Kinematics Graph Snapshot (${activeS?.name || 'Object 1'})`,
-      content: `Recorded kinematics curve across ${totalPts} analyzed frames with calibrated scale ${scale.distanceInMeters} ${scale.unit}.`,
-      imageUrl: imgUrl,
-      dataSnippet: {
-        'Tracked Object': activeS?.name || 'Object 1',
-        'Data Points': totalPts,
-        'Mass': `${activeS?.mass ?? 0.1} kg`,
-        'Calibration Scale': `${scale.distanceInMeters} ${scale.unit}`,
-      },
-    };
-  }, [seriesList, activeSeriesId, scale]);
+    if (isVisibleInDom && chartCanvas) {
+      // Composite transparent Chart.js canvas onto crisp white background so labels are legible anywhere
+      const whiteCanvas = document.createElement('canvas');
+      whiteCanvas.width = chartCanvas.width;
+      whiteCanvas.height = chartCanvas.height;
+      const wCtx = whiteCanvas.getContext('2d');
+      let imgUrl = chartCanvas.toDataURL('image/png');
+      if (wCtx) {
+        wCtx.fillStyle = '#ffffff';
+        wCtx.fillRect(0, 0, whiteCanvas.width, whiteCanvas.height);
+        wCtx.drawImage(chartCanvas, 0, 0);
+        imgUrl = whiteCanvas.toDataURL('image/png');
+      }
+      return {
+        title: `Kinematics Graph Snapshot (${activeS?.name || 'Object 1'})`,
+        content: `Recorded kinematics curve across ${totalPts} analyzed frames with calibrated scale ${scale.distanceInMeters} ${scale.unit}.`,
+        imageUrl: imgUrl,
+        dataSnippet: {
+          'Tracked Object': activeS?.name || 'Object 1',
+          'Data Points': totalPts,
+          Mass: `${activeS?.mass ?? 0.15} kg`,
+          'Calibration Scale': `${scale.distanceInMeters} ${scale.unit}`,
+        },
+      };
+    }
+
+    // When in Notebook view (Graph DOM hidden/stale), render a dedicated offscreen plot with regression fit
+    const labTemplate =
+      LAB_WORKSHEET_TEMPLATES.find((t) => t.id === notebookState.activeLabId) ||
+      getLabTemplateForSample(activeSampleId || 'fizziq-parabola');
+    return renderOffscreenGraphSnapshot(seriesList, activeSeriesId, scale, labTemplate);
+  }, [seriesList, activeSeriesId, scale, activeSampleId, notebookState.activeLabId]);
 
   const handleCaptureTrajectorySnapshot = useCallback(() => {
     const video = videoRef.current;
@@ -1161,7 +1183,7 @@ export const App: React.FC = () => {
   const totalPointsCount = seriesList.reduce((sum, s) => sum + s.points.length, 0);
 
   return (
-    <div className="h-full h-screen w-full flex flex-col bg-slate-100 text-slate-800 overflow-hidden font-sans">
+    <div className="h-full h-screen w-full flex flex-col bg-slate-100 text-slate-800 overflow-hidden font-sans print:h-auto print:overflow-visible print:block print:bg-white">
       {/* Top Navbar */}
       <Navbar
         viewMode={viewMode}
@@ -1177,10 +1199,11 @@ export const App: React.FC = () => {
         hasPoints={totalPointsCount > 0}
         activeSampleId={activeSampleId}
         onOpenVideoLibrary={() => setIsVideoLibraryOpen(true)}
+        notebookCardCount={notebookState.cards.length}
       />
 
       {/* Main Workspace */}
-      <main className="flex-1 flex min-h-0 relative overflow-hidden">
+      <main className="flex-1 flex min-h-0 relative overflow-hidden print:overflow-visible print:h-auto print:block">
         {/* Tracker Workspace */}
         <div
           className={`flex flex-col min-h-0 border-r border-slate-300 transition-all duration-200 bg-white ${
@@ -1312,7 +1335,7 @@ export const App: React.FC = () => {
 
         {/* Digital Lab Notebook (Cahier d'expériences) Workspace */}
         {viewMode === 'notebook' && (
-          <div className="w-full h-full flex flex-col min-h-0 bg-slate-100">
+          <div className="w-full h-full flex flex-col min-h-0 bg-slate-100 print:h-auto print:overflow-visible print:bg-white">
             <LabNotebook
               notebookState={notebookState}
               onUpdateNotebook={setNotebookState}
@@ -1452,6 +1475,25 @@ export const App: React.FC = () => {
           vectorOptions={vectorOptions}
           onToggleVector={handleToggleVector}
         />
+        {/* Floating Notebook Toast Confirmation */}
+        {notebookToast && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-indigo-700 text-white px-4 py-2 rounded-full shadow-xl border border-indigo-400 flex items-center gap-2 text-xs font-bold print:hidden">
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>{notebookToast}</span>
+            {viewMode !== 'notebook' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotebookToast(null);
+                  handleViewModeChange('notebook');
+                }}
+                className="ml-1 px-2 py-0.5 rounded bg-white text-indigo-700 hover:bg-indigo-50 text-[11px] font-extrabold transition"
+              >
+                Open Notebook
+              </button>
+            )}
+          </div>
+        )}
       </main>
 
       {/* Camera, Help & Video Library Modals */}
