@@ -2,6 +2,166 @@
 // Supabase client, cloud persistence, realtime sync, and local fallback
 // =============================================================================
 
+const _memoryLocalStore = new Map();
+const _memorySessionStore = new Map();
+
+function safeLocalGet(key) {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const val = window.localStorage.getItem(key);
+      if (val !== null) return val;
+    }
+  } catch (_) {}
+  return _memoryLocalStore.has(key) ? _memoryLocalStore.get(key) : null;
+}
+
+function safeLocalSet(key, value) {
+  const str = String(value);
+  _memoryLocalStore.set(key, str);
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(key, str);
+    }
+  } catch (_) {}
+}
+
+function safeLocalRemove(key) {
+  _memoryLocalStore.delete(key);
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(key);
+    }
+  } catch (_) {}
+}
+
+function safeSessionGet(key) {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      const val = window.sessionStorage.getItem(key);
+      if (val !== null) return val;
+    }
+  } catch (_) {}
+  return _memorySessionStore.has(key) ? _memorySessionStore.get(key) : null;
+}
+
+function safeSessionSet(key, value) {
+  const str = String(value);
+  _memorySessionStore.set(key, str);
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      window.sessionStorage.setItem(key, str);
+    }
+  } catch (_) {}
+}
+
+function safeSessionRemove(key) {
+  _memorySessionStore.delete(key);
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch (_) {}
+}
+
+function safeJsonParse(raw, fallback) {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed === null || parsed === undefined ? fallback : parsed;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function parseIsoTimestampMs(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  const raw = String(value || "").trim();
+  if (!raw) return NaN;
+  const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(raw)
+    ? raw.replace(/\s+/, "T")
+    : raw;
+  return Date.parse(normalized);
+}
+
+function isTeacherPortalContext() {
+  if (typeof window === "undefined") return false;
+  const path = (window.location && window.location.pathname) || "";
+  if (/teacher\.html$/i.test(path)) return true;
+  if (typeof document !== "undefined" && document.getElementById("auth-gate")) return true;
+  return false;
+}
+
+const _supabaseMemoryAuthStore = new Map();
+const _memoryStorageAdapter = {
+  getItem: (key) => (_supabaseMemoryAuthStore.has(key) ? _supabaseMemoryAuthStore.get(key) : null),
+  setItem: (key, value) => { _supabaseMemoryAuthStore.set(key, String(value)); },
+  removeItem: (key) => { _supabaseMemoryAuthStore.delete(key); }
+};
+const _safeLocalStorageAdapter = {
+  getItem: (key) => safeLocalGet(key),
+  setItem: (key, value) => safeLocalSet(key, value),
+  removeItem: (key) => safeLocalRemove(key)
+};
+
+function createSafeSupabaseClient(url, anonKey) {
+  if (typeof supabase === "undefined" || !supabase || typeof supabase.createClient !== "function") {
+    return null;
+  }
+  const isTeacher = isTeacherPortalContext();
+  const safeLock = async (_name, _acquireTimeout, fn) => await fn();
+  return supabase.createClient(url, anonKey, {
+    auth: isTeacher
+      ? {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: false,
+          storage: _safeLocalStorageAdapter,
+          lock: safeLock
+        }
+      : {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          storage: _memoryStorageAdapter,
+          lock: safeLock
+        }
+  });
+}
+
+let _supabaseFallbackCdnPromise = null;
+function loadSupabaseFallbackScript() {
+  if (typeof supabase !== "undefined") return Promise.resolve(true);
+  if (typeof document === "undefined" || !document.head) return Promise.resolve(false);
+  if (_supabaseFallbackCdnPromise) return _supabaseFallbackCdnPromise;
+  _supabaseFallbackCdnPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 8000);
+    try {
+      const script = document.createElement("script");
+      script.src = "https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js";
+      script.async = true;
+      script.onload = () => {
+        clearTimeout(timer);
+        finish(typeof supabase !== "undefined");
+      };
+      script.onerror = () => {
+        clearTimeout(timer);
+        finish(false);
+      };
+      document.head.appendChild(script);
+    } catch (_) {
+      clearTimeout(timer);
+      finish(false);
+    }
+  });
+  return _supabaseFallbackCdnPromise;
+}
+
 const SUPABASE_CONFIG = {
   url: String(window.VECTORSELECT_SUPABASE_URL || "").trim(),
   anonKey: String(window.VECTORSELECT_SUPABASE_ANON_KEY || "").trim()
@@ -32,7 +192,7 @@ function reportCloudSyncFailure(surface, message) {
 
 if (typeof supabase !== "undefined" && isSupabaseConfigured()) {
   try {
-    supabaseClient = supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
+    supabaseClient = createSafeSupabaseClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
     console.log("Supabase client initialized.");
   } catch (error) {
     console.warn("Supabase initialization failed:", error);
@@ -43,12 +203,15 @@ if (typeof supabase !== "undefined" && isSupabaseConfigured()) {
 let envLoadPromise = null;
 async function ensureSupabaseInitialized() {
   if (supabaseClient) return supabaseClient;
+  if (typeof supabase === "undefined") {
+    await loadSupabaseFallbackScript();
+  }
   if (isSupabaseConfigured()) {
     if (typeof supabase !== "undefined" && !supabaseClient) {
       try {
         const u = SUPABASE_CONFIG.url || (typeof window !== "undefined" && window.VECTORSELECT_SUPABASE_URL);
         const k = SUPABASE_CONFIG.anonKey || (typeof window !== "undefined" && window.VECTORSELECT_SUPABASE_ANON_KEY);
-        supabaseClient = supabase.createClient(u, k);
+        supabaseClient = createSafeSupabaseClient(u, k);
       } catch (e) {
         console.warn("Supabase client init error:", e);
       }
@@ -95,9 +258,12 @@ async function ensureSupabaseInitialized() {
         } catch (_) {}
       }
 
+      if (typeof supabase === "undefined") {
+        await loadSupabaseFallbackScript();
+      }
       if (isSupabaseConfigured() && typeof supabase !== "undefined" && !supabaseClient) {
         try {
-          supabaseClient = supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
+          supabaseClient = createSafeSupabaseClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
           console.log("Supabase client successfully initialized from .env");
         } catch (e) {
           console.warn("Supabase initialization from .env failed:", e);
@@ -112,6 +278,7 @@ async function ensureSupabaseInitialized() {
 if (typeof window !== "undefined") {
   window.isSupabaseConfigured = isSupabaseConfigured;
   window.ensureSupabaseInitialized = ensureSupabaseInitialized;
+  window.parseIsoTimestampMs = parseIsoTimestampMs;
   ensureSupabaseInitialized().catch(() => {});
 }
 
@@ -124,15 +291,11 @@ function normalizeCode(value) {
 }
 
 function localAssignments() {
-  try {
-    return JSON.parse(localStorage.getItem("teacher_assignments") || "[]");
-  } catch {
-    return [];
-  }
+  return safeJsonParse(safeLocalGet("teacher_assignments"), []);
 }
 
 function saveLocalAssignments(assignments) {
-  localStorage.setItem("teacher_assignments", JSON.stringify(assignments));
+  safeLocalSet("teacher_assignments", JSON.stringify(assignments));
 }
 
 function normalizeAssignment(assignment) {
@@ -218,7 +381,7 @@ async function syncServerClock(force = false) {
       const { data, error } = await supabaseClient.rpc("get_server_time");
       const finishedAt = Date.now();
       if (!error && data) {
-        const serverMs = Date.parse(data);
+        const serverMs = parseIsoTimestampMs(data);
         if (Number.isFinite(serverMs)) {
           serverClockOffsetMs = serverMs - ((startedAt + finishedAt) / 2);
           serverClockCheckedAt = finishedAt;
@@ -249,26 +412,26 @@ async function loginTeacherWithSupabase(identity, password) {
     password
   });
   if (error) return { success: false, error: error.message };
-  sessionStorage.setItem("teacher_authenticated", "true");
-  sessionStorage.setItem("teacher_email", identity);
+  safeSessionSet("teacher_authenticated", "true");
+  safeSessionSet("teacher_email", identity);
   return { success: true, user: data.user, session: data.session };
 }
 
 function logoutTeacherFromSupabase() {
   if (supabaseClient) supabaseClient.auth.signOut().catch(() => {});
-  sessionStorage.removeItem("teacher_authenticated");
-  sessionStorage.removeItem("teacher_email");
+  safeSessionRemove("teacher_authenticated");
+  safeSessionRemove("teacher_email");
 }
 
 function isTeacherAuthenticated() {
-  return sessionStorage.getItem("teacher_authenticated") === "true";
+  return safeSessionGet("teacher_authenticated") === "true";
 }
 
 async function createAssignmentOnCloud(assignmentData) {
   await ensureSupabaseInitialized();
   const assignment = normalizeAssignment({
     ...assignmentData,
-    is_started: false,
+    is_started: assignmentData.is_started === true,
     created_at: assignmentData.created_at || new Date().toISOString()
   });
   mirrorAssignment(assignment);
@@ -511,7 +674,7 @@ async function fetchSubmissionsByCode(join_code) {
       throw error;
     }
   }
-  return JSON.parse(localStorage.getItem(`submissions_${code}`) || "[]");
+  return safeJsonParse(safeLocalGet(`submissions_${code}`), []);
 }
 
 async function checkInStudent(join_code, student_name) {
@@ -559,7 +722,7 @@ async function fetchParticipantsByCode(join_code) {
     }
     if (error) console.warn("Supabase participant query failed:", error);
   }
-  const names = JSON.parse(localStorage.getItem(`participants_${code}`) || "[]");
+  const names = safeJsonParse(safeLocalGet(`participants_${code}`), []);
   return { names, count: names.length };
 }
 
@@ -605,7 +768,7 @@ async function fetchLiveAnswersByCode(join_code, question_real_index) {
     if (!error && data) return data;
     if (error) console.warn("Supabase live-answer query failed:", error);
   }
-  return JSON.parse(localStorage.getItem(`live_answers_${code}`) || "[]")
+  return safeJsonParse(safeLocalGet(`live_answers_${code}`), [])
     .filter(row => Number(row.question_real_index) === question);
 }
 
@@ -618,7 +781,7 @@ async function deleteAssignment(join_code) {
   }
   saveLocalAssignments(localAssignments().filter(a => normalizeCode(a.join_code) !== code));
   ["submissions", "participants", "live_answers", "reactions"].forEach(prefix => {
-    localStorage.removeItem(`${prefix}_${code}`);
+    safeLocalRemove(`${prefix}_${code}`);
   });
   return { success: true };
 }
@@ -693,7 +856,7 @@ async function fetchRecentEmojiReactions(join_code, windowMs = 3500) {
       .order("timestamp", { ascending: true });
     if (!error && data) return data;
   }
-  return JSON.parse(localStorage.getItem(`reactions_${code}`) || "[]")
+  return safeJsonParse(safeLocalGet(`reactions_${code}`), [])
     .filter(row => Number(row.timestamp) >= cutoff);
 }
 
@@ -713,7 +876,7 @@ async function fetchLiveClassLeaderboard(join_code) {
     }
     if (data) answers = data;
   }
-  if (!answers.length) answers = JSON.parse(localStorage.getItem(`live_answers_${code}`) || "[]");
+  if (!answers.length) answers = safeJsonParse(safeLocalGet(`live_answers_${code}`), []);
 
   const studentMap = {};
   names.forEach(name => {

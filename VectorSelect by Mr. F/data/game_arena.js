@@ -9,6 +9,24 @@
 (function(window) {
   'use strict';
 
+  // Safari < 16 CanvasRenderingContext2D.roundRect polyfill
+  if (typeof CanvasRenderingContext2D !== "undefined" && !CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+      let r = 0;
+      if (typeof radii === "number") r = radii;
+      else if (Array.isArray(radii) && radii.length) r = Number(radii[0]) || 0;
+      r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+      this.beginPath();
+      this.moveTo(x + r, y);
+      this.arcTo(x + w, y, x + w, y + h, r);
+      this.arcTo(x + w, y + h, x, y + h, r);
+      this.arcTo(x, y + h, x, y, r);
+      this.arcTo(x, y, x + w, y, r);
+      this.closePath();
+      return this;
+    };
+  }
+
   // ----------------------------------------------------------------------------
   // Web Audio Procedural Sound Synthesizer (Zero asset loading, 100% offline)
   // ----------------------------------------------------------------------------

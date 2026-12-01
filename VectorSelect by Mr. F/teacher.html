@@ -9,28 +9,30 @@
   <title>VectorSelect by Mr. F — Instructor Hub</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            quantum: { 400: "#38bdf8", 500: "#00f2fe", 600: "#0284c7" },
-            aurora:  { 400: "#34d399", 500: "#00f5a0", 600: "#059669" },
-            plasma:  { 400: "#fde047", 500: "#ffb800", 600: "#d97706" },
-            nebula:  { 400: "#a78bfa", 500: "#8b5cf6", 600: "#7c3aed" },
-            solar:   { 400: "#fb7185", 500: "#f43f5e", 600: "#e11d48" },
-            space:   { 950: "#050811", 900: "#0b1120", 850: "#0f172a", 800: "#1e293b" },
-            ink:     { 900: "#060913", 800: "#0b1120", 700: "#151f32", 600: "#1e293b", 500: "#334155" },
-            brass:   { 400: "#ffd200", 500: "#ffb800", 600: "#b87d1c" },
-            copper:  { 400: "#38bdf8", 500: "#00e5ff", 600: "#0284c7" },
-            coral:   { 400: "#fb7185", 500: "#f43f5e", 600: "#e11d48" },
-            lime:    { 400: "#4ade80", 500: "#00f5a0" },
-            plum:    { 400: "#c084fc", 500: "#8b5cf6" },
-            chalk:   "#f8fafc",
-            paper:   "#f1f5f9"
+    if (typeof tailwind !== "undefined") {
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              quantum: { 400: "#38bdf8", 500: "#00f2fe", 600: "#0284c7" },
+              aurora:  { 400: "#34d399", 500: "#00f5a0", 600: "#059669" },
+              plasma:  { 400: "#fde047", 500: "#ffb800", 600: "#d97706" },
+              nebula:  { 400: "#a78bfa", 500: "#8b5cf6", 600: "#7c3aed" },
+              solar:   { 400: "#fb7185", 500: "#f43f5e", 600: "#e11d48" },
+              space:   { 950: "#050811", 900: "#0b1120", 850: "#0f172a", 800: "#1e293b" },
+              ink:     { 900: "#060913", 800: "#0b1120", 700: "#151f32", 600: "#1e293b", 500: "#334155" },
+              brass:   { 400: "#ffd200", 500: "#ffb800", 600: "#b87d1c" },
+              copper:  { 400: "#38bdf8", 500: "#00e5ff", 600: "#0284c7" },
+              coral:   { 400: "#fb7185", 500: "#f43f5e", 600: "#e11d48" },
+              lime:    { 400: "#4ade80", 500: "#00f5a0" },
+              plum:    { 400: "#c084fc", 500: "#8b5cf6" },
+              chalk:   "#f8fafc",
+              paper:   "#f1f5f9"
+            }
           }
         }
-      }
-    };
+      };
+    }
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase_public_config.js"></script>
@@ -57,8 +59,11 @@
       --starlight: #f8fafc;
     }
 
+    .hidden { display: none; }
+
     body {
       background-color: #050811;
+      color: #f8fafc;
       background-image:
         radial-gradient(1400px 700px at 50% -10%, rgba(0, 242, 254, 0.13), transparent 70%),
         radial-gradient(1000px 600px at 90% 15%, rgba(139, 92, 246, 0.10), transparent 60%),
@@ -71,10 +76,15 @@
       background-attachment: fixed;
     }
 
+    @supports (-webkit-touch-callout: none) {
+      body { background-attachment: scroll; }
+    }
+
     .quantum-card {
       background: linear-gradient(165deg, rgba(15, 23, 42, 0.88) 0%, rgba(9, 14, 26, 0.94) 100%);
       border: 1px solid rgba(56, 189, 248, 0.22);
       box-shadow: 0 12px 35px -10px rgba(0, 0, 0, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
+      -webkit-backdrop-filter: blur(20px);
       backdrop-filter: blur(20px);
     }
     .quantum-card:hover {
@@ -554,7 +564,7 @@
 
             <div class="pt-3 border-t border-slate-800/80 space-y-2">
               <label class="block text-[11px] font-bold uppercase tracking-wider text-cyan-300">Overall Exam Duration</label>
-              <select id="teacher-time-limit" class="w-full bg-slate-950 border border-cyan-500/40 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-400">
+              <select id="teacher-time-limit" onchange="onTeacherTimeLimitChange()" class="w-full bg-slate-950 border border-cyan-500/40 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-400">
                 <option value="0">Untimed (Stopwatch)</option>
                 <option value="5">5 Minutes (Fast Sprint)</option>
                 <option value="10">10 Minutes</option>
@@ -2502,6 +2512,19 @@
       updateTeacherRoundHint(gameId, n);
     }
 
+    function onTeacherTimeLimitChange() {
+      const step2El = document.getElementById("teacher-time-limit");
+      const gameDurEl = document.getElementById("teacher-game-duration");
+      const studioDurEl = document.getElementById("studio-game-duration");
+      if (!step2El) return;
+      const val = String(step2El.value);
+      [gameDurEl, studioDurEl].forEach(el => {
+        if (!el) return;
+        const hasOpt = Array.from(el.options || []).some(opt => String(opt.value) === val);
+        if (hasOpt) el.value = val;
+      });
+    }
+
     function onTeacherActionDurationChange() {
       const gameId = document.getElementById("teacher-game-mode")?.value || "wayarena";
       const qRound = parseInt(document.getElementById("teacher-questions-per-round")?.value || "4", 10);
@@ -2544,14 +2567,19 @@
       const isTeacherLed = quizMode === "teacher_led";
       
       const gameModeEl = document.getElementById("teacher-game-mode");
-      const durationEl = document.getElementById("teacher-game-duration") || document.getElementById("teacher-time-limit");
+      const step2TimeEl = document.getElementById("teacher-time-limit");
+      const gameDurationEl = document.getElementById("teacher-game-duration");
       const qRoundEl = document.getElementById("teacher-questions-per-round");
       const actionDurationEl = document.getElementById("teacher-action-duration") || document.getElementById("studio-action-duration");
 
       const gameMode = customOverrides.game_mode || (isTeacherLed ? "classic" : (gameModeEl ? gameModeEl.value : (selectedActivityMode || "wayarena")));
-      const gameDurationMins = customOverrides.game_duration_minutes !== undefined 
-        ? customOverrides.game_duration_minutes 
-        : (isTeacherLed ? 0 : (parseInt(durationEl ? durationEl.value : "5", 10) || 5));
+      const durationSourceEl = (gameMode === "classic")
+        ? (step2TimeEl || gameDurationEl)
+        : (gameDurationEl || step2TimeEl);
+      const parsedDuration = durationSourceEl ? parseInt(durationSourceEl.value, 10) : NaN;
+      const gameDurationMins = customOverrides.game_duration_minutes !== undefined
+        ? customOverrides.game_duration_minutes
+        : (isTeacherLed ? 0 : (Number.isFinite(parsedDuration) ? parsedDuration : 5));
       const qPerRound = customOverrides.questions_per_round || (parseInt(qRoundEl ? qRoundEl.value : "4", 10) || 4);
       const actionPhaseSecs = customOverrides.action_phase_seconds !== undefined
         ? customOverrides.action_phase_seconds
@@ -2597,7 +2625,8 @@
         enable_point_redemption: allowPointRedemption,
         current_question_index: 0,
         is_active: true,
-        is_started: false,
+        is_started: !isTeacherLed,
+        started_at: !isTeacherLed ? new Date().toISOString() : null,
         created_at: new Date().toISOString()
       };
 
@@ -2615,7 +2644,7 @@
       document.getElementById("banner-title").textContent = `${currentSelectedQuiz.subject} • ${currentSelectedQuiz.title}`;
       document.getElementById("banner-code").textContent = code;
 
-      const baseUrl = window.location.href.substring(0, window.location.href.lastIndexOf('/')) + "/index.html";
+      const baseUrl = new URL("index.html", window.location.href).href;
       const directUrl = (gameMode && gameMode !== "classic") 
         ? `${baseUrl}?join=${code}&game=${encodeURIComponent(gameMode)}&mins=${gameDurationMins}&qround=${qPerRound}&action_secs=${actionPhaseSecs}`
         : `${baseUrl}?join=${code}`;
@@ -2660,9 +2689,24 @@
 
     function copyShareUrl() {
       const urlInput = document.getElementById("banner-url");
-      urlInput.select();
-      navigator.clipboard.writeText(urlInput.value);
-      alert("Direct student link copied to clipboard!\n\n" + urlInput.value);
+      if (!urlInput) return;
+      const text = urlInput.value;
+      const fallbackCopy = () => {
+        try {
+          urlInput.focus();
+          urlInput.select();
+          urlInput.setSelectionRange(0, text.length);
+          document.execCommand("copy");
+        } catch (_) {}
+        alert("Direct student link copied to clipboard!\n\n" + text);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          alert("Direct student link copied to clipboard!\n\n" + text);
+        }).catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
     }
 
     // ============================================================================
@@ -4578,7 +4622,7 @@
     function copyJoinCodeToClipboard() {
       if (!currentLiveAssignment || !currentLiveAssignment.join_code) return;
       const code = currentLiveAssignment.join_code;
-      const shareUrl = `${window.location.origin}${window.location.pathname.replace('teacher.html', 'index.html')}?join=${code}`;
+      const shareUrl = `${new URL("index.html", window.location.href).href}?join=${code}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(shareUrl).then(() => {
           showTeacherToast("Class Join Link Copied!", `Link with code ${code} copied for late students`, "lime", 3000);
