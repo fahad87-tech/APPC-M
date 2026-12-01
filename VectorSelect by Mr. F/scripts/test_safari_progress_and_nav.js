@@ -63,7 +63,14 @@ assert(teacherHtml.includes('is_started: !isTeacherLed'),
 assert(supabaseConfigJs.includes('is_started: assignmentData.is_started === true'),
   "supabase_config.js must preserve assignmentData.is_started instead of forcing false");
 
-console.log("✔ Test 2 Passed: Safari guards, URL encoding, DOMContentLoaded init, Step 2->3 timer sync, and student-led auto-start verified.");
+assert(teacherHtml.includes('id="step3-minigame-params"') && teacherHtml.includes('id="step3-classic-summary"'),
+  "teacher.html Step 3 must separate mini-game params and Classic Exam summary");
+assert(teacherHtml.includes('id="teacher-deadline"') && teacherHtml.includes('editAssignmentDeadline'),
+  "teacher.html must include assignment end date picker and editAssignmentDeadline()");
+assert(indexHtml.includes('joinExpiresMs <= Date.now()'),
+  "index.html must enforce assignment expires_at deadline on join");
+
+console.log("✔ Test 2 Passed: Safari guards, URL encoding, DOMContentLoaded init, Step 2->3 timer sync, Classic Exam Step 3 UI, and deadlines verified.");
 
 // 3. VM runtime test for supabase_config.js under Safari Private Mode (throwing localStorage/sessionStorage)
 const throwingStorage = {

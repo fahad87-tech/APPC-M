@@ -575,6 +575,22 @@
                 <option value="60">60 Minutes</option>
               </select>
               <span class="text-[11px] text-cyan-300/80 block">🎮 Time ends locks questions and opens full student review.</span>
+
+              <div class="pt-3 mt-2 border-t border-slate-800/80 space-y-2" onclick="event.stopPropagation()">
+                <div class="flex items-center justify-between gap-2">
+                  <label for="teacher-deadline" class="block text-[11px] font-bold uppercase tracking-wider text-emerald-300">Assignment End Date (Optional)</label>
+                  <button type="button" onclick="event.stopPropagation(); setDeadlinePreset('clear')" class="text-[10px] font-bold text-slate-400 hover:text-white underline">Clear</button>
+                </div>
+                <input type="datetime-local" id="teacher-deadline" onclick="event.stopPropagation()" onchange="updateClassicStep3Summary()" class="w-full bg-slate-950 border border-emerald-500/35 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
+                <div class="flex flex-wrap gap-1.5">
+                  <button type="button" onclick="event.stopPropagation(); setDeadlinePreset('clear')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300 transition">Always Open</button>
+                  <button type="button" onclick="event.stopPropagation(); setDeadlinePreset('tonight')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-cyan-300 transition">Tonight 11:59 PM</button>
+                  <button type="button" onclick="event.stopPropagation(); setDeadlinePreset('tomorrow')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-cyan-300 transition">Tomorrow 11:59 PM</button>
+                  <button type="button" onclick="event.stopPropagation(); setDeadlinePreset('3days')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-emerald-300 transition">+3 Days</button>
+                  <button type="button" onclick="event.stopPropagation(); setDeadlinePreset('7days')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-emerald-300 transition">+7 Days</button>
+                </div>
+                <span class="text-[11px] text-slate-400 block">Leave blank to keep the assignment live until you manually close it.</span>
+              </div>
             </div>
           </div>
         </div>
@@ -674,7 +690,7 @@
           <input type="hidden" id="teacher-game-mode" value="wayarena">
 
           <!-- Mini-Game Parameters: Master Clock Duration, Questions per burst & Action Duration -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-950/70 border border-slate-800 rounded-2xl p-4">
+          <div id="step3-minigame-params" class="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-950/70 border border-slate-800 rounded-2xl p-4">
             <div>
               <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Master Game Duration</label>
               <select id="teacher-game-duration" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-purple-400">
@@ -711,6 +727,24 @@
               </select>
               <span class="text-[11px] text-slate-400 mt-1 block">How long students play mini-game per round.</span>
             </div>
+          </div>
+
+          <!-- Classic Exam Summary (Shown instead of mini-game settings when Classic Exam is selected) -->
+          <div id="step3-classic-summary" class="hidden bg-indigo-950/30 border border-indigo-500/40 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-start gap-3">
+              <span class="text-2xl">📝</span>
+              <div class="space-y-1">
+                <div class="font-black text-white text-sm">Classic AP Exam Mode (No Mini-Games)</div>
+                <div class="text-xs text-slate-300">
+                  Per-student timer: <strong id="step3-classic-duration-text" class="text-cyan-300">15 Minutes</strong>
+                  <span class="mx-2 text-slate-600">•</span>
+                  End date: <strong id="step3-classic-deadline-text" class="text-emerald-300">Always Open (No Deadline)</strong>
+                </div>
+              </div>
+            </div>
+            <button type="button" onclick="goToWizardStep(2)" class="pressable px-4 py-2 rounded-xl border border-indigo-400/40 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 text-xs font-bold transition shrink-0">
+              Adjust Duration / End Date
+            </button>
           </div>
 
           <!-- Student-Led Launch Trigger -->
@@ -2139,6 +2173,10 @@
         const isTeacher = currentPacingMode === "teacher_led";
 
         if (studentPanel) studentPanel.classList.toggle("hidden", isTeacher);
+        if (!isTeacher) {
+          const currentGM = document.getElementById("teacher-game-mode")?.value || "wayarena";
+          setTeacherGameMode(currentGM);
+        }
         if (teacherPanel) {
           teacherPanel.classList.toggle("hidden", !isTeacher);
           if (isTeacher && currentSelectedQuiz) {
@@ -2489,8 +2527,65 @@
         }
       });
 
+      const miniGameParams = document.getElementById("step3-minigame-params");
+      const classicSummary = document.getElementById("step3-classic-summary");
+      const gameStudioBtn = document.getElementById("btn-open-game-studio");
+      const isClassic = gameId === "classic";
+      if (miniGameParams) miniGameParams.classList.toggle("hidden", isClassic);
+      if (classicSummary) classicSummary.classList.toggle("hidden", !isClassic);
+      if (gameStudioBtn) gameStudioBtn.classList.toggle("hidden", isClassic);
+      updateClassicStep3Summary();
+
       const qRound = parseInt(document.getElementById("teacher-questions-per-round")?.value || "4", 10);
       updateTeacherRoundHint(gameId, qRound);
+    }
+
+    function toLocalDatetimeInputValue(date) {
+      const pad = n => String(n).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function setDeadlinePreset(preset) {
+      const input = document.getElementById("teacher-deadline");
+      if (!input) return;
+      if (preset === "clear") {
+        input.value = "";
+      } else {
+        const d = new Date();
+        if (preset === "tonight") {
+          d.setHours(23, 59, 0, 0);
+        } else if (preset === "tomorrow") {
+          d.setDate(d.getDate() + 1);
+          d.setHours(23, 59, 0, 0);
+        } else if (preset === "3days") {
+          d.setDate(d.getDate() + 3);
+          d.setHours(23, 59, 0, 0);
+        } else if (preset === "7days") {
+          d.setDate(d.getDate() + 7);
+          d.setHours(23, 59, 0, 0);
+        }
+        input.value = toLocalDatetimeInputValue(d);
+      }
+      updateClassicStep3Summary();
+    }
+
+    function updateClassicStep3Summary() {
+      const durEl = document.getElementById("teacher-time-limit");
+      const durTextEl = document.getElementById("step3-classic-duration-text");
+      const dlEl = document.getElementById("teacher-deadline");
+      const dlTextEl = document.getElementById("step3-classic-deadline-text");
+      if (durEl && durTextEl) {
+        const mins = parseInt(durEl.value, 10);
+        durTextEl.textContent = mins > 0 ? `${mins} Minutes` : "Untimed (Stopwatch)";
+      }
+      if (dlEl && dlTextEl) {
+        if (dlEl.value) {
+          const parsed = new Date(dlEl.value);
+          dlTextEl.textContent = Number.isFinite(parsed.getTime()) ? parsed.toLocaleString() : dlEl.value;
+        } else {
+          dlTextEl.textContent = "Always Open (No Deadline)";
+        }
+      }
     }
 
     function setTeacherQuestionsPerRound(n) {
@@ -2523,6 +2618,7 @@
         const hasOpt = Array.from(el.options || []).some(opt => String(opt.value) === val);
         if (hasOpt) el.value = val;
       });
+      updateClassicStep3Summary();
     }
 
     function onTeacherActionDurationChange() {
@@ -2597,6 +2693,15 @@
       const showAnswerTiming = customOverrides.show_answer_timing || studioShowAnswerMode || "immediate";
       const studentAccomm = customOverrides.student_accommodations !== undefined ? customOverrides.student_accommodations : true;
 
+      const deadlineInputEl = document.getElementById("teacher-deadline");
+      let expiresAtIso = null;
+      if (!isTeacherLed && deadlineInputEl && deadlineInputEl.value) {
+        const parsedDeadline = new Date(deadlineInputEl.value);
+        if (Number.isFinite(parsedDeadline.getTime())) {
+          expiresAtIso = parsedDeadline.toISOString();
+        }
+      }
+
       const assignmentData = {
         join_code: code,
         subject: currentSelectedQuiz.subject,
@@ -2627,6 +2732,7 @@
         is_active: true,
         is_started: !isTeacherLed,
         started_at: !isTeacherLed ? new Date().toISOString() : null,
+        expires_at: expiresAtIso,
         created_at: new Date().toISOString()
       };
 
@@ -2639,6 +2745,14 @@
       if (!cloudResult || cloudResult.success !== true) {
         alert(`Assignment could not be dispatched to the cloud: ${cloudResult?.error?.message || "Unknown database error"}`);
         return;
+      }
+      if (cloudResult.missingDeadlineColumn) {
+        showTeacherToast(
+          "Deadline Column Missing in Supabase",
+          "Assignment launched as Always Open. Run supabase_schema.sql (expires_at) in Supabase SQL Editor to enable end dates.",
+          "brass",
+          6500
+        );
       }
 
       document.getElementById("banner-title").textContent = `${currentSelectedQuiz.subject} • ${currentSelectedQuiz.title}`;
@@ -2852,9 +2966,18 @@
         tr.className = isSelected 
           ? "hover:bg-slate-800/80 bg-indigo-950/25 border-l-4 border-l-indigo-500 transition border-b border-slate-800/80"
           : "hover:bg-slate-800/60 transition border-b border-slate-800/80";
+        const expiresMs = a.expires_at ? (typeof parseIsoTimestampMs === "function" ? parseIsoTimestampMs(a.expires_at) : Date.parse(a.expires_at)) : NaN;
+        const hasDeadline = Number.isFinite(expiresMs);
+        const isExpired = hasDeadline && expiresMs <= Date.now();
+        const deadlineLabel = hasDeadline
+          ? (isExpired
+              ? `<span class="text-[11px] font-bold text-rose-400 block mt-0.5">Expired ${new Date(expiresMs).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>`
+              : `<span class="text-[11px] font-semibold text-emerald-300 block mt-0.5">Due ${new Date(expiresMs).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>`)
+          : `<span class="text-[11px] text-slate-500 block mt-0.5">Always Open</span>`;
+
         const timeBadge = a.quiz_mode === 'teacher_led'
           ? (a.per_question_seconds > 0 ? `${a.per_question_seconds}s / Question` : "Manual Pacing")
-          : (a.time_limit_minutes > 0 ? `${a.time_limit_minutes} mins` : "Untimed");
+          : `${a.time_limit_minutes > 0 ? `${a.time_limit_minutes} mins` : "Untimed"}${deadlineLabel}`;
         const modeBadge = a.quiz_mode === 'teacher_led'
           ? `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-bold bg-violet-500/15 text-violet-300 border border-violet-500/40">Teacher-Led</span>`
           : `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">Student-Led</span>`;
@@ -2865,11 +2988,14 @@
 
         const statusBadge = !a.is_active 
           ? `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">Closed</span>`
-          : (a.is_started !== true
-              ? `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>In Lobby</span>`
-              : `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-emerald-400"></span>Active</span>`);
+          : (isExpired
+              ? `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">Expired</span>`
+              : (a.is_started !== true
+                  ? `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>In Lobby</span>`
+                  : `<span class="px-3 py-1 rounded-full text-xs md:text-sm font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-emerald-400"></span>Active</span>`));
 
         let actionBtns = `
+          ${a.quiz_mode !== 'teacher_led' ? `<button onclick="editAssignmentDeadline('${a.join_code}')" class="pressable px-3 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-bold text-emerald-300 transition" title="Set or clear assignment end date">📅 End Date</button>` : ''}
           <button onclick="toggleActiveStatus('${a.join_code}', ${!a.is_active})" class="pressable px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900/90 hover:bg-slate-800 text-xs md:text-sm font-bold text-slate-200 transition">
             ${a.is_active ? 'Close' : 'Re-open'}
           </button>
@@ -2881,7 +3007,7 @@
           </button>
         `;
 
-        if (a.is_active) {
+        if (a.is_active && !isExpired) {
           if (a.is_started !== true) {
             actionBtns = `
               <button onclick="openLiveControl('${a.join_code}')" class="pressable px-4 py-2 rounded-xl btn-aurora text-xs md:text-sm font-black transition shadow-md flex items-center gap-1.5">
@@ -2910,7 +3036,10 @@
           <td class="py-4 px-3 text-center" onclick="event.stopPropagation()">
             <input type="checkbox" data-code="${a.join_code}" data-title="${a.assessment_title.replace(/"/g, '&quot;')}" ${isSelected ? 'checked' : ''} onchange="handleAssignmentCheckboxChange(this)" class="assignment-row-checkbox h-4 w-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer" title="Select assignment ${a.join_code}">
           </td>
-          <td class="py-4 px-4 font-mono font-black plasma-code text-2xl tracking-wider">${a.join_code}</td>
+          <td class="py-4 px-4">
+            <div class="font-mono font-black plasma-code text-2xl tracking-wider select-all">${a.join_code}</div>
+            <button type="button" onclick="copyAssignmentCode('${a.join_code}')" class="mt-1 px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-300 transition">📋 Copy Code</button>
+          </td>
           <td class="py-4 px-4">
             <div class="font-bold text-white text-base md:text-lg">${a.assessment_title}</div>
             <div class="text-xs md:text-sm text-slate-400 mt-0.5">${a.subject} • ${a.unit}</div>
@@ -2926,6 +3055,48 @@
         tbody.appendChild(tr);
       });
       updateBatchActionBar();
+    }
+
+    function copyAssignmentCode(code) {
+      if (!code) return;
+      const onCopied = () => showTeacherToast("Join Code Copied", `Copied "${code}" to clipboard`, "lime", 2000);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(onCopied).catch(() => {
+          prompt("Copy Join Code:", code);
+        });
+      } else {
+        prompt("Copy Join Code:", code);
+      }
+    }
+
+    async function editAssignmentDeadline(code) {
+      const target = (activeAssignments || []).find(a => a.join_code === code);
+      const currentVal = target && target.expires_at
+        ? toLocalDatetimeInputValue(new Date(target.expires_at)).replace("T", " ")
+        : "";
+      const input = prompt(
+        `Set end date/time for ${code} (e.g. 2026-12-05 23:59).\nLeave blank to make it Always Open:`,
+        currentVal
+      );
+      if (input === null) return;
+      const trimmed = input.trim();
+      let newExpiresAt = null;
+      if (trimmed) {
+        const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(trimmed) ? trimmed.replace(/\s+/, "T") : trimmed;
+        const parsed = new Date(normalized);
+        if (!Number.isFinite(parsed.getTime())) {
+          alert("Invalid date/time format. Use YYYY-MM-DD HH:MM (for example: 2026-12-05 23:59).");
+          return;
+        }
+        newExpiresAt = parsed.toISOString();
+      }
+      const res = await updateAssignment(code, { expires_at: newExpiresAt });
+      if (res && res.success) {
+        showTeacherToast("End Date Updated", newExpiresAt ? `Closes ${new Date(newExpiresAt).toLocaleString()}` : "Assignment is now Always Open", "lime", 3000);
+        await loadAssignmentsTable();
+      } else {
+        alert(`Could not update end date: ${res?.error?.message || "Unknown error"}`);
+      }
     }
 
     async function toggleActiveStatus(code, newStatus) {

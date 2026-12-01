@@ -33,6 +33,7 @@ create table if not exists public.active_assignments (
     is_active boolean not null default true,
     is_started boolean not null default false,
     started_at timestamptz,
+    expires_at timestamptz,
     timer_paused boolean not null default false,
     is_paused boolean not null default false,
     paused_remaining_seconds integer,

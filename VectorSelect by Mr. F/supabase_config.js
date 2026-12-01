@@ -335,7 +335,7 @@ const CLOUD_ASSIGNMENT_COLUMNS = new Set([
   "allow_student_review", "allow_review", "enable_point_redemption",
   "game_mode", "game_duration_minutes", "questions_per_round",
   "show_answer_timing", "student_accommodations",
-  "is_active", "is_started", "started_at", "timer_paused", "is_paused",
+  "is_active", "is_started", "started_at", "expires_at", "timer_paused", "is_paused",
   "paused_remaining_seconds", "timer_remaining_seconds", "remaining_seconds",
   "discussion_active", "answer_revealed", "revealed_answer",
   "revealed_explanation", "previous_correct_answer", "question_started_at",
@@ -451,13 +451,14 @@ async function createAssignmentOnCloud(assignmentData) {
     .single();
   if (error) {
     if (error.code === "42703" || (error.message && error.message.includes("does not exist"))) {
-      console.warn("Supabase table missing gamified columns. Retrying with legacy columns:", error.message);
+      console.warn("Supabase table missing newer columns. Retrying with legacy columns:", error.message);
       const legacyPayload = { ...assignmentForCloud(assignment) };
       delete legacyPayload.game_mode;
       delete legacyPayload.game_duration_minutes;
       delete legacyPayload.questions_per_round;
       delete legacyPayload.show_answer_timing;
       delete legacyPayload.student_accommodations;
+      delete legacyPayload.expires_at;
 
       const retryRes = await supabaseClient
         .from("active_assignments")
@@ -467,7 +468,12 @@ async function createAssignmentOnCloud(assignmentData) {
 
       if (!retryRes.error && retryRes.data) {
         mirrorAssignment({ ...assignment, ...retryRes.data });
-        return { success: true, source: "supabase", data: { ...assignment, ...retryRes.data } };
+        return {
+          success: true,
+          source: "supabase",
+          data: { ...assignment, ...retryRes.data },
+          missingDeadlineColumn: Boolean(assignment.expires_at)
+        };
       }
     }
     console.warn("Supabase assignment insert failed:", error);
@@ -530,6 +536,7 @@ async function updateAssignment(join_code, patch) {
       delete activePatch.questions_per_round;
       delete activePatch.show_answer_timing;
       delete activePatch.student_accommodations;
+      delete activePatch.expires_at;
     }
     lastError = error;
     if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));

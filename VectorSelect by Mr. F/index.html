@@ -1994,7 +1994,9 @@
                     restoreSubmittedResultView(saved);
                     return;
                   }
-                  if (check.assignment.is_active) {
+                  const autoExpiresMs = check.assignment.expires_at ? parseTimestampMs(check.assignment.expires_at) : NaN;
+                  const isAutoExpired = Number.isFinite(autoExpiresMs) && autoExpiresMs <= Date.now();
+                  if (check.assignment.is_active && !isAutoExpired) {
                     checkInStudent(session.joinCode, session.studentName).catch(() => {});
                     await syncServerClock(false);
                     if (currentAssignment.is_started === true) {
@@ -2055,7 +2057,7 @@
           if (check.error) {
             errBox.textContent = "Classroom server is busy. Please click Join again.";
           } else {
-            errBox.textContent = `Join code "${code}" not found. Please verify the 6-character code with Mr. F.`;
+            errBox.textContent = `Join code "${code}" not found. Double-check every letter and number (for example, swapped letters) with Mr. F.`;
           }
           errBox.classList.remove("hidden");
           return;
@@ -2063,6 +2065,13 @@
 
         if (!check.assignment.is_active) {
           errBox.textContent = `This assessment (${check.assignment.assessment_title}) has been closed by Mr. F.`;
+          errBox.classList.remove("hidden");
+          return;
+        }
+
+        const joinExpiresMs = check.assignment.expires_at ? parseTimestampMs(check.assignment.expires_at) : NaN;
+        if (Number.isFinite(joinExpiresMs) && joinExpiresMs <= Date.now()) {
+          errBox.textContent = `This assessment (${check.assignment.assessment_title}) closed on ${new Date(joinExpiresMs).toLocaleString()}.`;
           errBox.classList.remove("hidden");
           return;
         }
