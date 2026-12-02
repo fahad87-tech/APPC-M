@@ -71,6 +71,8 @@ assert(teacherHtml.includes('id="lc-student-paced-panel"') && teacherHtml.includ
   "teacher.html must include Student-Paced live progress monitor");
 assert(teacherHtml.includes('toggleRosterStudentDetail') && teacherHtml.includes('isLiveAnswerCorrect'),
   "teacher.html must support per-student roster details and live answer re-grading");
+assert(teacherHtml.includes('function escapeHtml(value)'),
+  "teacher.html must define escapeHtml at top-level scope for roster and monitor rendering");
 assert(indexHtml.includes('joinExpiresMs <= Date.now()'),
   "index.html must enforce assignment expires_at deadline on join");
 assert(indexHtml.includes('id="retry-submit-banner"') && indexHtml.includes('toggleEliminateChoice'),
