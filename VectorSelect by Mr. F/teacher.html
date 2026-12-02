@@ -1405,6 +1405,49 @@
           </button>
         </div>
 
+        <!-- STUDENT-PACED LIVE MONITOR PANEL (Wayground-style Student-Led Progress Matrix) -->
+        <div id="lc-student-paced-panel" class="hidden flex-1 min-h-0 overflow-y-auto space-y-5 pt-2 pr-1">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center">
+              <span class="text-[11px] uppercase font-extrabold text-slate-400 block">Connected</span>
+              <span id="sp-metric-joined" class="text-2xl font-black text-cyan-300 mt-0.5 block">0</span>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center">
+              <span class="text-[11px] uppercase font-extrabold text-slate-400 block">In Progress</span>
+              <span id="sp-metric-active" class="text-2xl font-black text-amber-300 mt-0.5 block">0</span>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center">
+              <span class="text-[11px] uppercase font-extrabold text-slate-400 block">Submitted</span>
+              <span id="sp-metric-submitted" class="text-2xl font-black text-emerald-400 mt-0.5 block">0</span>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center">
+              <span class="text-[11px] uppercase font-extrabold text-slate-400 block">Class Avg (Submitted)</span>
+              <span id="sp-metric-avg" class="text-2xl font-black text-indigo-400 mt-0.5 block">--%</span>
+            </div>
+          </div>
+
+          <div class="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+            <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+              <span class="text-xs font-black uppercase tracking-wider text-cyan-300">Live Student Progress (Auto-refreshing every 3s)</span>
+              <span id="sp-quiz-total-q" class="text-xs font-mono text-slate-400">0 Questions</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-900/90 border-b border-slate-800 text-xs uppercase font-extrabold text-slate-400">
+                  <tr>
+                    <th class="py-3 px-4">Student Name</th>
+                    <th class="py-3 px-4">Progress</th>
+                    <th class="py-3 px-4 text-center">Status</th>
+                    <th class="py-3 px-4 text-center">Score</th>
+                    <th class="py-3 px-4 text-right">Integrity</th>
+                  </tr>
+                </thead>
+                <tbody id="sp-monitor-tbody" class="divide-y divide-slate-800/60"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         <!-- ACTIVE RUNNER VIEW (Scrollable Area below Static Header for Maximum Question Stage Room) -->
         <div id="lc-runner-body" class="flex flex-col space-y-3 flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 pt-2">
           
@@ -3224,6 +3267,9 @@
       document.getElementById("roster-meta").textContent = `Join Code: ${code} • ${assignment.subject} • Class: ${assignment.class_period}`;
       document.getElementById("roster-modal").classList.remove("hidden");
 
+      const rosterQuiz = findQuizById(assignment.assessment_id);
+      if (rosterQuiz) await ensureQuizKeysHydrated(rosterQuiz);
+
       const submissions = await fetchSubmissionsByCode(code);
       currentRosterSubmissions = submissions || [];
       const tbody = document.getElementById("roster-tbody");
@@ -3234,7 +3280,9 @@
       } else {
         currentRosterSubmissions.forEach((sub, idx) => {
           const tr = document.createElement("tr");
-          tr.className = "hover:bg-slate-800/40 transition";
+          tr.className = "hover:bg-slate-800/40 transition cursor-pointer";
+          tr.onclick = () => toggleRosterStudentDetail(idx);
+          tr.title = "Click to inspect per-question answers";
           let rankBadge = `${idx + 1}`;
           if (idx === 0) rankBadge = "🥇 1st";
           else if (idx === 1) rankBadge = "🥈 2nd";
@@ -3250,7 +3298,7 @@
 
           tr.innerHTML = `
             <td class="py-3.5 px-3 text-center font-bold ${idx < 3 ? 'text-amber-400' : 'text-slate-500'}">${rankBadge}</td>
-            <td class="py-3.5 px-3 font-bold text-white text-base">${sub.student_name}</td>
+            <td class="py-3.5 px-3 font-bold text-white text-base">${escapeHtml(sub.student_name)} <span class="text-[10px] text-cyan-400 font-semibold ml-1">▸ details</span></td>
             <td class="py-3.5 px-3 text-center font-bold text-indigo-400 text-base">${sub.score} / ${sub.total_questions}</td>
             <td class="py-3.5 px-3 text-center font-black text-emerald-400 text-base">${sub.percentage}%</td>
             <td class="py-3.5 px-3 text-center font-mono text-sm ${tabSwitches > 0 ? 'text-amber-400 font-bold' : 'text-slate-400'}">${tabSwitches}</td>
@@ -3258,10 +3306,33 @@
             <td class="py-3.5 px-3 text-right font-mono text-slate-300 text-sm font-semibold">${tm}:${ts}</td>
           `;
           tbody.appendChild(tr);
+
+          const detailTr = document.createElement("tr");
+          detailTr.id = `roster-detail-${idx}`;
+          detailTr.className = "hidden bg-slate-950/80";
+          let detailChips = '<span class="text-xs text-slate-500">Per-question answers unavailable.</span>';
+          if (rosterQuiz && Array.isArray(rosterQuiz.questions) && sub.answers) {
+            detailChips = rosterQuiz.questions.map((q, qIdx) => {
+              const chosen = sub.answers[qIdx];
+              const key = q.correct_answer || "";
+              const ok = Boolean(chosen && key && isAnswerCorrect(chosen, key));
+              const cls = !chosen
+                ? "border-slate-700 bg-slate-900 text-slate-400"
+                : (ok ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" : "border-rose-500/40 bg-rose-500/15 text-rose-300");
+              return `<span class="px-2.5 py-1 rounded-lg border text-xs font-mono ${cls}">Q${qIdx + 1}: ${escapeHtml(chosen || "—")}${!ok && key ? ` (Key: ${escapeHtml(key)})` : ""}</span>`;
+            }).join(" ");
+          }
+          detailTr.innerHTML = `<td colspan="7" class="px-4 py-3"><div class="flex flex-wrap gap-1.5">${detailChips}</div></td>`;
+          tbody.appendChild(detailTr);
         });
       }
 
       renderClassAnalytics(assignment, currentRosterSubmissions);
+    }
+
+    function toggleRosterStudentDetail(idx) {
+      const row = document.getElementById(`roster-detail-${idx}`);
+      if (row) row.classList.toggle("hidden");
     }
 
     function renderClassAnalytics(assignment, subs) {
@@ -3759,12 +3830,16 @@
     // ============================================================================
     // PREVIEW MODAL
     // ============================================================================
-    function openQuizPreviewModal() {
+    async function openQuizPreviewModal() {
       if (!currentSelectedQuiz) return;
       document.getElementById("preview-title").textContent = currentSelectedQuiz.title;
       document.getElementById("preview-meta").textContent = `${currentSelectedQuiz.subject} • ${currentSelectedQuiz.unit} • ${currentSelectedQuiz.question_count} Questions`;
       
       const container = document.getElementById("preview-questions-list");
+      container.innerHTML = '<div class="text-center py-8 text-slate-400 text-sm">Loading official answer keys &amp; rationales...</div>';
+      document.getElementById("preview-modal").classList.remove("hidden");
+
+      await ensureQuizKeysHydrated(currentSelectedQuiz);
       container.innerHTML = "";
 
       currentSelectedQuiz.questions.forEach((q, idx) => {
@@ -3896,7 +3971,9 @@
       }
 
       // Check if assignment has not been launched yet (waiting room)
+      const spPanel = document.getElementById("lc-student-paced-panel");
       if (assignment.is_started !== true) {
+        if (spPanel) spPanel.classList.add("hidden");
         document.getElementById("lc-lobby-body").classList.remove("hidden");
         document.getElementById("lc-runner-body").classList.add("hidden");
         updateLobbyChips(code);
@@ -3907,7 +3984,21 @@
         return;
       }
 
-      // Assessment is already active
+      // Student-Led assignment: show real-time Student-Paced Progress Matrix
+      if (assignment.quiz_mode === "student_led" && spPanel) {
+        document.getElementById("lc-lobby-body").classList.add("hidden");
+        document.getElementById("lc-runner-body").classList.add("hidden");
+        spPanel.classList.remove("hidden");
+        await renderStudentPacedMonitor(code);
+        clearInterval(liveSyncInterval);
+        liveSyncInterval = setInterval(() => {
+          renderStudentPacedMonitor(code);
+        }, 3000);
+        return;
+      }
+
+      // Teacher-Led Assessment is active
+      if (spPanel) spPanel.classList.add("hidden");
       document.getElementById("lc-lobby-body").classList.add("hidden");
       document.getElementById("lc-runner-body").classList.remove("hidden");
       setLcLayoutMode('split');
@@ -4178,6 +4269,114 @@
       } catch(e) {}
     }
 
+    async function renderStudentPacedMonitor(code) {
+      if (!code) return;
+      const totalQ = (currentLiveQuiz && currentLiveQuiz.questions) ? currentLiveQuiz.questions.length : 1;
+      const totalEl = document.getElementById("sp-quiz-total-q");
+      if (totalEl) totalEl.textContent = `${totalQ} Questions`;
+
+      const [participants, liveAnswers, submissions] = await Promise.all([
+        fetchParticipantsByCode(code),
+        typeof fetchAllLiveAnswersByCode === "function" ? fetchAllLiveAnswersByCode(code) : Promise.resolve([]),
+        fetchSubmissionsByCode(code).catch(() => [])
+      ]);
+
+      const subByName = new Map();
+      (submissions || []).forEach(s => {
+        if (s && s.student_name) subByName.set(String(s.student_name).trim().toLowerCase(), s);
+      });
+
+      const answeredByName = new Map();
+      (liveAnswers || []).forEach(a => {
+        if (!a || !a.student_name) return;
+        const key = String(a.student_name).trim().toLowerCase();
+        const raw = a.selected_letter;
+        const hasVal = raw && raw !== "null" && raw !== "undefined" && String(raw).trim() !== "";
+        if (!hasVal) return;
+        if (!answeredByName.has(key)) answeredByName.set(key, new Set());
+        answeredByName.get(key).add(a.question_real_index);
+      });
+
+      const allNamesMap = new Map();
+      ((participants && participants.names) || []).forEach(n => {
+        if (n && String(n).trim()) allNamesMap.set(String(n).trim().toLowerCase(), String(n).trim());
+      });
+      subByName.forEach((s, k) => {
+        if (!allNamesMap.has(k)) allNamesMap.set(k, s.student_name);
+      });
+
+      const joinedCount = allNamesMap.size;
+      const submittedCount = subByName.size;
+      const activeCount = Math.max(0, joinedCount - submittedCount);
+      const avgPct = submittedCount > 0
+        ? (Array.from(subByName.values()).reduce((sum, s) => sum + (Number(s.percentage) || 0), 0) / submittedCount).toFixed(1) + "%"
+        : "--%";
+
+      const mJoined = document.getElementById("sp-metric-joined");
+      const mActive = document.getElementById("sp-metric-active");
+      const mSub = document.getElementById("sp-metric-submitted");
+      const mAvg = document.getElementById("sp-metric-avg");
+      if (mJoined) mJoined.textContent = joinedCount;
+      if (mActive) mActive.textContent = activeCount;
+      if (mSub) mSub.textContent = submittedCount;
+      if (mAvg) mAvg.textContent = avgPct;
+
+      const tbody = document.getElementById("sp-monitor-tbody");
+      if (!tbody) return;
+      if (joinedCount === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-8 text-slate-500 text-sm">No students have joined this session yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = "";
+      Array.from(allNamesMap.entries()).forEach(([key, displayName]) => {
+        const sub = subByName.get(key);
+        const ansCount = sub
+          ? Object.keys(sub.answers || {}).length
+          : (answeredByName.get(key) ? answeredByName.get(key).size : 0);
+        const pctDone = Math.min(100, Math.round((ansCount / totalQ) * 100));
+        const statusBadge = sub
+          ? '<span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold">✓ Submitted</span>'
+          : '<span class="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">● In Progress</span>';
+        const scoreCell = sub
+          ? `<span class="font-black text-emerald-400">${sub.score}/${sub.total_questions} (${sub.percentage}%)</span>`
+          : '<span class="text-slate-500">—</span>';
+        const flags = sub ? (Number(sub.tab_switch_count) || 0) : 0;
+        const integrityCell = flags > 0
+          ? `<span class="text-amber-400 font-bold text-xs">⚠️ ${flags} exits</span>`
+          : '<span class="text-emerald-400 text-xs font-bold">✓ Clean</span>';
+
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-900/60 transition";
+        tr.innerHTML = `
+          <td class="py-3 px-4 font-bold text-white">${escapeHtml(displayName)}</td>
+          <td class="py-3 px-4">
+            <div class="flex items-center gap-2.5">
+              <div class="w-28 h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div class="h-full ${sub ? 'bg-emerald-500' : 'bg-cyan-400'} rounded-full transition-all" style="width: ${pctDone}%"></div>
+              </div>
+              <span class="text-xs font-mono text-slate-300">${ansCount}/${totalQ}</span>
+            </div>
+          </td>
+          <td class="py-3 px-4 text-center">${statusBadge}</td>
+          <td class="py-3 px-4 text-center font-mono text-sm">${scoreCell}</td>
+          <td class="py-3 px-4 text-right">${integrityCell}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function isLiveAnswerCorrect(rec) {
+      if (!rec) return false;
+      const rawLetter = rec.selected_letter;
+      const hasVal = rawLetter && rawLetter !== 'null' && rawLetter !== 'undefined' && String(rawLetter).trim() !== '';
+      if (!hasVal) return false;
+      const q = currentLiveQuiz && currentLiveQuiz.questions && currentLiveQuiz.questions[currentLiveIndex];
+      const officialKey = (q && q.correct_answer) || (currentLiveAssignment && currentLiveAssignment.revealed_answer) || "";
+      if (officialKey) return isAnswerCorrect(rawLetter, officialKey);
+      return Boolean(rec.is_correct);
+    }
+
     function renderLiveProgress(participants, answers) {
       const strip = document.getElementById("lc-progress-strip");
       if (!strip) return;
@@ -4273,7 +4472,7 @@
           mark = "—";
           tip = `${name} — no answer submitted`;
         } else if (isAnswerRevealed) {
-          if (rec.is_correct) {
+          if (isLiveAnswerCorrect(rec)) {
             cls = "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50";
             mark = "✓";
             tip = `${name} — chose ${rawLetter} — CORRECT`;
@@ -4834,7 +5033,7 @@
             <span class="font-bold text-amber-400/90 text-[10px] uppercase tracking-wider">(No Answer)</span>
           `;
         } else if (isAnswerRevealed) {
-          const correct = !!a.is_correct;
+          const correct = isLiveAnswerCorrect(a);
           cell.className = `p-2 rounded-lg border ${correct ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300' : 'bg-rose-500/10 border-rose-500/40 text-rose-300'} flex items-center gap-2`;
           cell.innerHTML = `
             <span class="font-bold">${correct ? '✓' : '✗'}</span>
@@ -4955,7 +5154,7 @@
           const correctCount = dedupedAnswers.filter(a => {
             const raw = a.selected_letter;
             const valid = raw && raw !== 'null' && raw !== 'undefined' && String(raw).trim() !== '';
-            return valid && a.is_correct;
+            return valid && isLiveAnswerCorrect(a);
           }).length;
           const pct = totalAnswers > 0 ? Math.round((correctCount / totalAnswers) * 100) : 0;
           statsEl.textContent = `${correctCount}/${totalAnswers} correct (${pct}%)`;
@@ -5489,7 +5688,7 @@
         showTeacherToast("No Active Session", "Please open a live session or assignment first.", "copper", 2500);
         return;
       }
-      fetchLiveClassLeaderboard(currentLiveAssignment.join_code).then(standings => {
+      fetchLiveClassLeaderboard(currentLiveAssignment.join_code, currentLiveQuiz ? currentLiveQuiz.questions : null).then(standings => {
         if (!standings || standings.length === 0) {
           showTeacherToast("No Submissions", "No student scores found to export yet.", "copper", 2500);
           return;
@@ -5547,7 +5746,7 @@
       if (liveLeaderboardRefreshInFlight) return;
       liveLeaderboardRefreshInFlight = true;
       try {
-        const standings = await fetchLiveClassLeaderboard(code);
+        const standings = await fetchLiveClassLeaderboard(code, currentLiveQuiz ? currentLiveQuiz.questions : null);
         renderLeaderboardPodiumAndTable(standings);
       } catch (e) {
         console.error("Live leaderboard failed:", e);

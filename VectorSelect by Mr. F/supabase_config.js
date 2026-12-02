@@ -664,6 +664,33 @@ async function submitStudentExam(submissionData) {
   return { success: false, source: "supabase", error: lastError };
 }
 
+function deduplicateSubmissions(rows) {
+  if (!Array.isArray(rows) || rows.length <= 1) return rows || [];
+  const bestByStudent = new Map();
+  rows.forEach(row => {
+    if (!row || !row.student_name) return;
+    const key = String(row.student_name).trim().toLowerCase();
+    if (!key) return;
+    const existing = bestByStudent.get(key);
+    if (!existing) {
+      bestByStudent.set(key, row);
+      return;
+    }
+    const curTime = parseIsoTimestampMs(row.submitted_at || "");
+    const prevTime = parseIsoTimestampMs(existing.submitted_at || "");
+    if (Number.isFinite(curTime) && Number.isFinite(prevTime) && curTime < prevTime) {
+      bestByStudent.set(key, row);
+    }
+  });
+  const deduped = Array.from(bestByStudent.values());
+  deduped.sort((a, b) =>
+    (Number(b.points) || 0) - (Number(a.points) || 0)
+    || (Number(b.score) || 0) - (Number(a.score) || 0)
+    || (Number(a.time_spent_seconds) || 0) - (Number(b.time_spent_seconds) || 0)
+  );
+  return deduped;
+}
+
 async function fetchSubmissionsByCode(join_code) {
   await ensureSupabaseInitialized();
   const code = normalizeCode(join_code);
@@ -675,13 +702,48 @@ async function fetchSubmissionsByCode(join_code) {
       .order("points", { ascending: false })
       .order("score", { ascending: false })
       .order("time_spent_seconds", { ascending: true });
-    if (!error && data) return data;
+    if (!error && data) return deduplicateSubmissions(data);
     if (error) {
       console.warn("Supabase submissions query failed:", error);
       throw error;
     }
   }
-  return safeJsonParse(safeLocalGet(`submissions_${code}`), []);
+  return deduplicateSubmissions(safeJsonParse(safeLocalGet(`submissions_${code}`), []));
+}
+
+async function fetchStudentSubmissionByCodeAndName(join_code, student_name) {
+  await ensureSupabaseInitialized();
+  const code = normalizeCode(join_code);
+  const targetName = String(student_name || "").trim().toLowerCase();
+  if (!code || !targetName) return null;
+  if (supabaseClient) {
+    try {
+      const { data, error } = await supabaseClient
+        .from("exam_submissions")
+        .select("*")
+        .eq("join_code", code)
+        .order("submitted_at", { ascending: true });
+      if (!error && Array.isArray(data)) {
+        return data.find(r => String(r.student_name || "").trim().toLowerCase() === targetName) || null;
+      }
+    } catch (_) {}
+  }
+  const local = safeJsonParse(safeLocalGet(`submissions_${code}`), []);
+  return local.find(r => String(r.student_name || "").trim().toLowerCase() === targetName) || null;
+}
+
+async function fetchAllLiveAnswersByCode(join_code) {
+  await ensureSupabaseInitialized();
+  const code = normalizeCode(join_code);
+  if (supabaseClient) {
+    const { data, error } = await supabaseClient
+      .from("live_question_answers")
+      .select("*")
+      .eq("join_code", code);
+    if (!error && data) return data;
+    if (error) console.warn("Supabase live-answers query failed:", error);
+  }
+  return safeJsonParse(safeLocalGet(`live_answers_${code}`), []);
 }
 
 async function checkInStudent(join_code, student_name) {
@@ -867,7 +929,17 @@ async function fetchRecentEmojiReactions(join_code, windowMs = 3500) {
     .filter(row => Number(row.timestamp) >= cutoff);
 }
 
-async function fetchLiveClassLeaderboard(join_code) {
+function normalizeLiveAnswerLetters(ans) {
+  if (!ans) return "";
+  return String(ans)
+    .split(",")
+    .map(s => s.trim().toUpperCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+}
+
+async function fetchLiveClassLeaderboard(join_code, quizQuestions = null) {
   await ensureSupabaseInitialized();
   const { names } = await fetchParticipantsByCode(join_code);
   const code = normalizeCode(join_code);
@@ -886,26 +958,41 @@ async function fetchLiveClassLeaderboard(join_code) {
   if (!answers.length) answers = safeJsonParse(safeLocalGet(`live_answers_${code}`), []);
 
   const studentMap = {};
+  const studentKeyMap = {};
   names.forEach(name => {
-    studentMap[name] = {
+    const entry = {
       name, points: 0, baseScore: 0, speedBonus: 0, streak: 0, maxStreak: 0,
       correctCount: 0, incorrectCount: 0, unansweredCount: 0, recoveredCount: 0,
       totalAnswered: 0, recentAnswerTime: 0, isSuperMax: false
     };
+    studentMap[name] = entry;
+    studentKeyMap[String(name).trim().toLowerCase()] = entry;
   });
+  const totalQ = Array.isArray(quizQuestions) && quizQuestions.length > 0 ? quizQuestions.length : 10;
   answers.forEach(answer => {
-    const student = studentMap[answer.student_name];
+    const student = studentMap[answer.student_name] || studentKeyMap[String(answer.student_name || "").trim().toLowerCase()];
     if (!student) return;
+    const rawLetter = answer.selected_letter;
+    const hasLetter = rawLetter && rawLetter !== "null" && rawLetter !== "undefined" && String(rawLetter).trim() !== "";
+    let isCorrect = Boolean(answer.is_correct);
+    let pts = Number(answer.points || 0);
+    if (Array.isArray(quizQuestions) && quizQuestions[answer.question_real_index] && quizQuestions[answer.question_real_index].correct_answer) {
+      const officialKey = quizQuestions[answer.question_real_index].correct_answer;
+      isCorrect = hasLetter && normalizeLiveAnswerLetters(rawLetter) === normalizeLiveAnswerLetters(officialKey);
+      if (pts === 0 && isCorrect) {
+        pts = Math.round((100 / totalQ) * 10) / 10 + Number(answer.recovered_points || 0);
+      }
+    }
     student.totalAnswered += 1;
-    student.points += Number(answer.points || 0);
+    student.points += pts;
     student.speedBonus += Number(answer.speed_bonus || 0);
     if (Number(answer.recovered_points || 0) > 0) student.recoveredCount += 1;
-    if (answer.is_correct) {
+    if (isCorrect) {
       student.correctCount += 1;
       student.streak += 1;
       student.maxStreak = Math.max(student.maxStreak, student.streak);
     } else {
-      if (String(answer.selected_letter || "").trim()) student.incorrectCount += 1;
+      if (hasLetter) student.incorrectCount += 1;
       else student.unansweredCount += 1;
       student.streak = 0;
     }

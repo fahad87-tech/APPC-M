@@ -524,6 +524,16 @@
       
       <!-- Left Column: Main Question Area (Expands from 9 columns to 12 when sidebar collapses) -->
       <div id="runner-main-col" class="xl:col-span-9 lg:col-span-8 space-y-6 transition-all duration-300">
+
+        <!-- Retry Submission Banner (shown if Wi-Fi drops during final submit) -->
+        <div id="retry-submit-banner" class="hidden p-4 rounded-2xl bg-rose-950/60 border-2 border-rose-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xl">
+          <div class="text-sm text-rose-200 font-bold">
+            ⚠️ Your answers are saved locally, but the server could not be reached. Reconnect to Wi-Fi and click Retry.
+          </div>
+          <button type="button" onclick="finishAssessment()" id="btn-retry-submit" class="pressable px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-xs shadow-lg transition shrink-0">
+            🔄 Retry Submitting Score
+          </button>
+        </div>
         
         <!-- Gamified Arcade HUD (Visible when game_mode !== 'classic') -->
         <div id="gamified-arcade-hud" class="hidden p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-purple-950/80 via-slate-900/90 to-cyan-950/80 border border-purple-500/35 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
@@ -1358,6 +1368,7 @@
     let studentAnswers = {};
     let studentLockedAnswers = {};
     let flaggedQuestions = {};
+    let eliminatedChoices = {};
     let timerInterval = null;
     let remainingSeconds = 0;
     let elapsedSeconds = 0;
@@ -1478,6 +1489,7 @@
         studentAnswers: { ...(studentAnswers || {}) },
         studentLockedAnswers: { ...(studentLockedAnswers || {}) },
         flaggedQuestions: { ...(flaggedQuestions || {}) },
+        eliminatedChoices: { ...(eliminatedChoices || {}) },
         elapsedSeconds: Number(elapsedSeconds) || 0,
         remainingSeconds: Number(remainingSeconds) || 0,
         examEndTime: Number(examEndTime) || 0,
@@ -2147,6 +2159,36 @@
           return;
         }
 
+        // Cross-device retake guard: check Supabase for an existing graded submission
+        if (typeof fetchStudentSubmissionByCodeAndName === "function") {
+          const existingSub = await fetchStudentSubmissionByCodeAndName(code, name);
+          if (existingSub) {
+            const totalQ = Number(existingSub.total_questions) || currentQuiz.questions.length || 1;
+            const subScore = Number(existingSub.score) || 0;
+            const subPct = Number(existingSub.percentage ?? existingSub.score_percentage ?? ((subScore / totalQ) * 100)).toFixed(1);
+            const subSecs = Math.max(0, Number(existingSub.time_spent_seconds) || 0);
+            const subTimeStr = `${String(Math.floor(subSecs / 60)).padStart(2, '0')}:${String(subSecs % 60).padStart(2, '0')}`;
+            restoreSubmittedResultView({
+              studentAnswers: existingSub.answers || {},
+              questionOrder: currentQuiz.questions.map((_, i) => i),
+              elapsedSeconds: subSecs,
+              tabSwitchCount: Number(existingSub.tab_switch_count) || 0,
+              fullscreenExitCount: Number(existingSub.fullscreen_exits) || 0,
+              studentTotalPoints: Number(existingSub.points) || 0,
+              studentCurrentStreak: Number(existingSub.streak) || 0,
+              isExamSubmitted: true,
+              lastSubmittedResult: {
+                score: subScore,
+                total: totalQ,
+                percentage: subPct,
+                timeStr: subTimeStr
+              }
+            });
+            saveStudentProgress();
+            return;
+          }
+        }
+
         // Question order
         if (savedProgress && Array.isArray(savedProgress.questionOrder) && savedProgress.questionOrder.length === currentQuiz.questions.length) {
           questionOrder = savedProgress.questionOrder.slice();
@@ -2635,6 +2677,7 @@
         studentAnswers = { ...(restoredProgress.studentAnswers || {}) };
         studentLockedAnswers = { ...(restoredProgress.studentLockedAnswers || {}) };
         flaggedQuestions = { ...(restoredProgress.flaggedQuestions || {}) };
+        eliminatedChoices = { ...(restoredProgress.eliminatedChoices || {}) };
         studentTotalPoints = Number(restoredProgress.studentTotalPoints) || 0.0;
         studentCurrentStreak = Number(restoredProgress.studentCurrentStreak) || 0;
         totalGamifiedKills = Number(restoredProgress.totalGamifiedKills) || 0;
@@ -2651,6 +2694,7 @@
         studentAnswers = {};
         studentLockedAnswers = {};
         flaggedQuestions = {};
+        eliminatedChoices = {};
         studentTotalPoints = 0.0;
         studentCurrentStreak = 0;
         totalGamifiedKills = 0;
@@ -2743,6 +2787,13 @@
       // Gamified Session Setup (Tug of War, Mastery Peak, etc.)
       const isGamified = (quizMode === "student_led") && currentAssignment && currentAssignment.game_mode && (currentAssignment.game_mode !== "classic");
       const arcadeHud = document.getElementById("gamified-arcade-hud");
+      const pointsPill = document.getElementById("student-points-pill");
+      if (pointsPill) {
+        // Hide live score pill during Classic Exam so students cannot infer right/wrong from score jumps
+        pointsPill.classList.toggle("hidden", quizMode === "student_led" && !isGamified);
+      }
+      const retryBanner = document.getElementById("retry-submit-banner");
+      if (retryBanner) retryBanner.classList.add("hidden");
 
       if (isGamified) {
         isGamifiedSession = true;
@@ -3506,7 +3557,7 @@
 
       if (officialKey) {
         const hasChoice = prevAns && prevAns !== 'null' && prevAns !== 'undefined' && String(prevAns).trim() !== '';
-        if (!hasChoice || String(prevAns).trim().toUpperCase() !== String(officialKey).trim().toUpperCase()) {
+        if (!hasChoice || !isAnswerCorrect(prevAns, officialKey)) {
           studentMissedQuestions.add(prevRealIdx);
           return true;
         } else {
@@ -3612,8 +3663,10 @@
         row.className = "flex items-center justify-center gap-6 md:gap-8 pb-3";
 
         const showAnswerFeedback = isRevealed || ((isExamLocked || isExamSubmitted) && Boolean(revealedKey));
+        const elimSet = Array.isArray(eliminatedChoices[realIdx]) ? eliminatedChoices[realIdx] : [];
         q.choices.forEach(c => {
           const isSelected = selectedLetters.includes(c.letter);
+          const isEliminated = elimSet.includes(c.letter) && !isSelected && !showAnswerFeedback;
           let btnCls = "";
           let disabled = false;
           if (showAnswerFeedback && revealedKey) {
@@ -3627,9 +3680,14 @@
             }
           } else if (isSelected) {
             btnCls = "choice-selected";
+          } else if (isEliminated) {
+            btnCls = "bg-ink-900/50 text-chalk/30 border-slate-800 opacity-40 line-through";
           } else {
             btnCls = "bg-ink-700 text-chalk/80 border-ink-500 hover:border-copper-500 hover:text-copper-400";
           }
+
+          const wrap = document.createElement("div");
+          wrap.className = "flex flex-col items-center gap-1.5";
 
           const btn = document.createElement("button");
           btn.dataset.letter = c.letter;
@@ -3646,7 +3704,22 @@
             spawnRipple(e.currentTarget);
             selectChoice(c.letter);
           };
-          row.appendChild(btn);
+          wrap.appendChild(btn);
+
+          if (!showAnswerFeedback && !isExamLocked && !isExamSubmitted) {
+            const elimBtn = document.createElement("button");
+            elimBtn.type = "button";
+            elimBtn.className = `px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${isEliminated ? "bg-rose-500/20 border-rose-500/40 text-rose-300" : "bg-slate-900/80 border-slate-800 text-slate-500 hover:text-slate-300"}`;
+            elimBtn.textContent = isEliminated ? "Undo" : "✕ Rule out";
+            elimBtn.title = `Cross out option ${c.letter}`;
+            elimBtn.onclick = (e) => {
+              e.stopPropagation();
+              toggleEliminateChoice(c.letter);
+            };
+            wrap.appendChild(elimBtn);
+          }
+
+          row.appendChild(wrap);
         });
 
         choicesBox.appendChild(row);
@@ -4209,6 +4282,19 @@
       }
     }
 
+    function toggleEliminateChoice(letter) {
+      if (isExamLocked || isExamSubmitted || discussionActive) return;
+      const realIdx = questionOrder[currentQuestionIdx];
+      if (realIdx === undefined) return;
+      const list = Array.isArray(eliminatedChoices[realIdx]) ? eliminatedChoices[realIdx].slice() : [];
+      const idx = list.indexOf(letter);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(letter);
+      eliminatedChoices[realIdx] = list;
+      saveStudentProgress();
+      renderCurrentQuestion();
+    }
+
     function syncStudentLiveAnswer(isLocked = false, recoveryPoints = 0) {
       if (!currentAssignment || !currentAssignment.join_code || !activeStudent) return;
       const realIdx = questionOrder[currentQuestionIdx];
@@ -4217,20 +4303,24 @@
       const hasAnswer = raw && raw !== 'null' && raw !== 'undefined' && String(raw).trim() !== '';
       const letter = hasAnswer ? String(raw).trim().toUpperCase() : null;
       const correctAns = getQuestionCorrectAnswer(realIdx);
-      const isCorrect = Boolean(letter && correctAns && isAnswerCorrect(letter, correctAns));
+      const keyKnown = Boolean(correctAns);
+      const isCorrect = Boolean(letter && keyKnown && isAnswerCorrect(letter, correctAns));
 
       const totalQuestions = (currentQuiz && currentQuiz.questions) ? currentQuiz.questions.length : 10;
       const elapsed = Math.max(1, (Date.now() - questionStartTime) / 1000);
       const timeLimitSecs = (currentAssignment.per_question_seconds > 0) ? currentAssignment.per_question_seconds : 60;
 
       let qResult = questionPointsBreakdown[realIdx];
-      if (!qResult || isLocked) {
+      if (keyKnown && (!qResult || !isLocked || isLocked)) {
         if (hasAnswer) {
           qResult = calculateQuestionPoints(isCorrect, elapsed, timeLimitSecs, totalQuestions);
         } else {
           qResult = { points: 0, speedBonus: 0, streak: 0, isCorrect: false };
         }
         questionPointsBreakdown[realIdx] = qResult;
+      } else if (!keyKnown) {
+        // Teacher-led blind phase: keep points neutral until official key is revealed
+        qResult = { points: 0, speedBonus: 0, streak: 0, isCorrect: false };
       }
 
       if (recoveryPoints > 0) {
@@ -4832,7 +4922,7 @@
           currentRevealedAnswers[prevReal] = assignment.previous_correct_answer;
           const prevChoice = studentAnswers[prevReal];
           const hasChoice = prevChoice && prevChoice !== 'null' && prevChoice !== 'undefined' && String(prevChoice).trim() !== '';
-          if (!hasChoice || String(prevChoice).trim().toUpperCase() !== String(assignment.previous_correct_answer).trim().toUpperCase()) {
+          if (!hasChoice || !isAnswerCorrect(prevChoice, assignment.previous_correct_answer)) {
             studentMissedQuestions.add(prevReal);
           } else {
             studentMissedQuestions.delete(prevReal);
@@ -4853,7 +4943,7 @@
         currentRevealedAnswers[prevReal] = assignment.previous_correct_answer;
         const prevChoice = studentAnswers[prevReal];
         const hasChoice = prevChoice && prevChoice !== 'null' && prevChoice !== 'undefined' && String(prevChoice).trim() !== '';
-        if (!hasChoice || String(prevChoice).trim().toUpperCase() !== String(assignment.previous_correct_answer).trim().toUpperCase()) {
+        if (!hasChoice || !isAnswerCorrect(prevChoice, assignment.previous_correct_answer)) {
           studentMissedQuestions.add(prevReal);
         } else {
           studentMissedQuestions.delete(prevReal);
@@ -4889,7 +4979,7 @@
         }
         const studentChoice = studentAnswers[teacherRealIdx];
         const hasChoice = studentChoice && studentChoice !== 'null' && studentChoice !== 'undefined' && String(studentChoice).trim() !== '';
-        if (!hasChoice || String(studentChoice).trim().toUpperCase() !== String(assignment.revealed_answer).trim().toUpperCase()) {
+        if (!hasChoice || !isAnswerCorrect(studentChoice, assignment.revealed_answer)) {
           studentMissedQuestions.add(teacherRealIdx);
         } else {
           studentMissedQuestions.delete(teacherRealIdx);
@@ -5236,6 +5326,8 @@
           isExamSubmitted = false;
         }
         saveStudentProgress();
+        const retryBanner = document.getElementById("retry-submit-banner");
+        if (retryBanner) retryBanner.classList.remove("hidden");
         document.getElementById("view-result").classList.add("hidden");
         document.getElementById("view-exam-runner").classList.remove("hidden");
         document.getElementById("test-status-bar").classList.remove("hidden");
@@ -5247,6 +5339,9 @@
         );
         return;
       }
+
+      const retryBannerSuccess = document.getElementById("retry-submit-banner");
+      if (retryBannerSuccess) retryBannerSuccess.classList.add("hidden");
 
       // Synchronize verified server score if atomic hook returned authoritative grading
       let finalScore = score;
@@ -6985,6 +7080,23 @@
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
           saveStudentProgress();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        const runner = document.getElementById("view-exam-runner");
+        if (!runner || runner.classList.contains("hidden")) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const k = e.key.toUpperCase();
+        if (["A", "B", "C", "D"].includes(k)) {
+          selectChoice(k);
+        } else if (quizMode === "student_led" && e.key === "ArrowLeft") {
+          prevQuestion();
+        } else if (quizMode === "student_led" && e.key === "ArrowRight") {
+          nextQuestion();
+        } else if (quizMode === "student_led" && k === "F") {
+          toggleFlagCurrentQuestion();
         }
       });
     }

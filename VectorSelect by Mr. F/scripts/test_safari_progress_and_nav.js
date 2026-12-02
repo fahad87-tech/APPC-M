@@ -67,10 +67,20 @@ assert(teacherHtml.includes('id="step3-minigame-params"') && teacherHtml.include
   "teacher.html Step 3 must separate mini-game params and Classic Exam summary");
 assert(teacherHtml.includes('id="teacher-deadline"') && teacherHtml.includes('editAssignmentDeadline'),
   "teacher.html must include assignment end date picker and editAssignmentDeadline()");
+assert(teacherHtml.includes('id="lc-student-paced-panel"') && teacherHtml.includes('renderStudentPacedMonitor'),
+  "teacher.html must include Student-Paced live progress monitor");
+assert(teacherHtml.includes('toggleRosterStudentDetail') && teacherHtml.includes('isLiveAnswerCorrect'),
+  "teacher.html must support per-student roster details and live answer re-grading");
 assert(indexHtml.includes('joinExpiresMs <= Date.now()'),
   "index.html must enforce assignment expires_at deadline on join");
+assert(indexHtml.includes('id="retry-submit-banner"') && indexHtml.includes('toggleEliminateChoice'),
+  "index.html must include retry submit banner and option eliminator");
+assert(indexHtml.includes('fetchStudentSubmissionByCodeAndName'),
+  "index.html must guard against cross-device duplicate retakes");
+assert(supabaseConfigJs.includes('deduplicateSubmissions') && supabaseConfigJs.includes('normalizeLiveAnswerLetters'),
+  "supabase_config.js must deduplicate submissions and re-grade live leaderboard answers");
 
-console.log("✔ Test 2 Passed: Safari guards, URL encoding, DOMContentLoaded init, Step 2->3 timer sync, Classic Exam Step 3 UI, and deadlines verified.");
+console.log("✔ Test 2 Passed: Safari guards, URL encoding, DOMContentLoaded init, Classic Exam UI, deadlines, retake guard, and live grading verified.");
 
 // 3. VM runtime test for supabase_config.js under Safari Private Mode (throwing localStorage/sessionStorage)
 const throwingStorage = {
