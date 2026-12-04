@@ -50,6 +50,7 @@ export function createSheet(mech) {
     playing: false,
     slow: mech.speed ?? 5,
     plotMode: 'vel',
+    plotProbe: null,
     plotSeries: {
       vel: { v1: true, v2: true, vcm: true, band: true },
       ke: { K1: true, K2: true, Ktot: true, Us: true, Eth: true, bar: true },
@@ -197,6 +198,52 @@ export function createSheet(mech) {
     const stopScrub = () => { scrubbing = false; };
     chartCanvas.addEventListener('pointerup', stopScrub);
     chartCanvas.addEventListener('pointercancel', stopScrub);
+  }
+
+  // Interactive tap / drag inspection on graph canvas
+  if (plotCanvas) {
+    let probing = false;
+    let moved = false;
+    let tappedSamePin = false;
+    let downX = 0, downY = 0;
+    const canvasCoords = (e) => {
+      const r = plotCanvas.getBoundingClientRect();
+      return [
+        ((e.clientX - r.left) / Math.max(1, r.width)) * plotCanvas.width,
+        ((e.clientY - r.top) / Math.max(1, r.height)) * plotCanvas.height,
+      ];
+    };
+    const pickAt = (cx, cy) => mech.pickPlotPoint?.(cx, cy, plotCanvas.width, plotCanvas.height, state) || null;
+    plotCanvas.addEventListener('pointerdown', (e) => {
+      const [cx, cy] = canvasCoords(e);
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      const prev = state.plotProbe;
+      tappedSamePin = !!(prev && prev.mode === state.plotMode && prev.lastPx !== undefined && Math.hypot(cx - prev.lastPx, cy - prev.lastPy) <= 14 * dpr);
+      downX = cx; downY = cy; moved = false;
+      const hit = pickAt(cx, cy);
+      if (hit) {
+        state.plotProbe = hit;
+        probing = true;
+        plotCanvas.setPointerCapture(e.pointerId);
+      } else {
+        state.plotProbe = null;
+        probing = false;
+      }
+    });
+    plotCanvas.addEventListener('pointermove', (e) => {
+      if (!probing) return;
+      const [cx, cy] = canvasCoords(e);
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      if (Math.hypot(cx - downX, cy - downY) > 6 * dpr) moved = true;
+      const hit = pickAt(cx, cy);
+      if (hit) state.plotProbe = hit;
+    });
+    const stopProbe = () => {
+      if (probing && !moved && tappedSamePin) state.plotProbe = null;
+      probing = false;
+    };
+    plotCanvas.addEventListener('pointerup', stopProbe);
+    plotCanvas.addEventListener('pointercancel', stopProbe);
   }
 
   // ---------- Lane Focus (0 = Elastic, 1 = Inelastic, 2 = Stick) & Per-Track Toggles ----------
@@ -383,6 +430,7 @@ export function createSheet(mech) {
   document.querySelectorAll('.plot-tabs button').forEach((b) => {
     b.addEventListener('click', () => {
       state.plotMode = b.dataset.pm;
+      state.plotProbe = null;
       document.querySelectorAll('.plot-tabs button').forEach((x) => x.classList.toggle('on', x === b));
       const note = $('plotNote');
       if (note && mech.plotNotes) note.textContent = mech.plotNotes[state.plotMode] || '';
@@ -478,7 +526,10 @@ export function createSheet(mech) {
     if (e.key === 'g' || e.key === 'G') setLayerValue('strobe', !layers.strobe);
     if (e.key === 'l' || e.key === 'L') setLayerValue('callouts', !layers.callouts);
     if (e.key === 'e' || e.key === 'E') setPlotExpanded(!plotExpanded);
-    if (e.key === 'Escape' && plotExpanded) setPlotExpanded(false);
+    if (e.key === 'Escape') {
+      if (plotExpanded) setPlotExpanded(false);
+      else if (state.plotProbe) state.plotProbe = null;
+    }
     if (e.key === '[') setLeftCollapsed(!leftCollapsed);
   });
 

@@ -82,6 +82,238 @@ const PLOT_NOTES = {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+function closestPointOnSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  let u = 0;
+  if (lenSq > 1e-8) {
+    u = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+  }
+  const x = x1 + u * dx;
+  const y = y1 + u * dy;
+  const ddx = px - x;
+  const ddy = py - y;
+  return { distSq: ddx * ddx + ddy * ddy, x, y, u };
+}
+
+function buildPlotLayout(W, H, state) {
+  const p = state.params;
+  const ln = LANES[state.section] || LANES[0];
+  const e = ln.eMode === 'fixed1' ? 1.0 : ln.eMode === 'fixed0' ? 0.0 : p.e;
+  const tCur = (state.theta / (Math.PI * 2)) * T_TOTAL;
+  const cur = evalCollision(p.m1, p.m2, p.v1i, p.v2i, e, tCur);
+  const mode = state.plotMode || 'vel';
+
+  const vis = state.plotSeries?.[mode] || {};
+  const show = (k) => vis[k] !== false;
+  const padL = 56, padR = 16, padT = 26, padB = mode === 'ke' && show('bar') ? 52 : 34;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const N = 160;
+  const samp = [];
+  for (let i = 0; i <= N; i++) samp.push(evalCollision(p.m1, p.m2, p.v1i, p.v2i, e, (i / N) * T_TOTAL));
+
+  if (mode === 'vel') {
+    const yMin = Math.min(0, p.v1i, p.v2i, cur.v1f, cur.v2f) - 0.8;
+    const yMax = Math.max(1, p.v1i, p.v2i, cur.v1f, cur.v2f) + 0.8;
+    const X = (t) => padL + (t / T_TOTAL) * pw;
+    const Y = (val) => padT + ph * (1 - clamp01((val - yMin) / Math.max(1e-5, yMax - yMin)));
+    const series = [
+      show('v1') ? { key: 'v1', label: 'v₁', color: HUES.red, unit: 'm/s', signed: true, fn: (s) => s.v1 } : null,
+      show('v2') ? { key: 'v2', label: 'v₂', color: HUES.blue, unit: 'm/s', signed: true, fn: (s) => s.v2 } : null,
+      show('vcm') ? { key: 'vcm', label: 'v_cm', color: '#0b8770', unit: 'm/s', signed: true, fn: (s) => s.vcm } : null,
+    ].filter(Boolean);
+    return { p, e, tCur, cur, mode, vis, show, padL, padR, padT, padB, pw, ph, samp, yMin, yMax, X, Y, series };
+  }
+
+  if (mode === 'ke') {
+    const yMin = 0;
+    const yMax = Math.max(4, cur.Ki * 1.15);
+    const X = (t) => padL + (t / T_TOTAL) * pw;
+    const Y = (val) => padT + ph * (1 - clamp01((val - yMin) / Math.max(1e-5, yMax - yMin)));
+    const series = [
+      show('K1') ? { key: 'K1', label: 'K₁', color: HUES.red, unit: 'J', signed: false, fn: (s) => s.K1 } : null,
+      show('K2') ? { key: 'K2', label: 'K₂', color: HUES.blue, unit: 'J', signed: false, fn: (s) => s.K2 } : null,
+      show('Ktot') ? { key: 'Ktot', label: 'ΣK', color: INK_HEX, unit: 'J', signed: false, fn: (s) => s.Ktot } : null,
+      show('Us') ? { key: 'Us', label: 'U_s', color: HUES.co, unit: 'J', signed: false, fn: (s) => s.Us } : null,
+      show('Eth') ? { key: 'Eth', label: 'E_th', color: '#9f1239', unit: 'J', signed: false, fn: (s) => s.Eth } : null,
+    ].filter(Boolean);
+    return { p, e, tCur, cur, mode, vis, show, padL, padR, padT, padB, pw, ph, samp, yMin, yMax, X, Y, series };
+  }
+
+  if (mode === 'mom') {
+    const vals = samp.flatMap((s) => [s.p1, s.p2, s.ptot]);
+    const yMin = Math.min(0, ...vals) - 1.0;
+    const yMax = Math.max(1, ...vals) + 1.0;
+    const X = (t) => padL + (t / T_TOTAL) * pw;
+    const Y = (val) => padT + ph * (1 - clamp01((val - yMin) / Math.max(1e-5, yMax - yMin)));
+    const series = [
+      show('p1') ? { key: 'p1', label: 'p₁', color: HUES.red, unit: 'kg·m/s', signed: true, fn: (s) => s.p1 } : null,
+      show('p2') ? { key: 'p2', label: 'p₂', color: HUES.blue, unit: 'kg·m/s', signed: true, fn: (s) => s.p2 } : null,
+      show('ptot') ? { key: 'ptot', label: 'p_tot', color: INK_HEX, unit: 'kg·m/s', signed: true, fn: (s) => s.ptot } : null,
+    ].filter(Boolean);
+    return { p, e, tCur, cur, mode, vis, show, padL, padR, padT, padB, pw, ph, samp, yMin, yMax, X, Y, series };
+  }
+
+  if (mode === 'force') {
+    const yMin = 0;
+    const yMax = Math.max(10, cur.Fmax * 1.18);
+    const X = (t) => padL + (t / T_TOTAL) * pw;
+    const Y = (val) => padT + ph * (1 - clamp01((val - yMin) / Math.max(1e-5, yMax - yMin)));
+    const series = (show('F') || show('Jc') || show('Jr'))
+      ? [{ key: 'F', label: 'F(t)', color: INK_HEX, unit: 'N', signed: false, fn: (s) => s.F }]
+      : [];
+    return { p, e, tCur, cur, mode, vis, show, padL, padR, padT, padB, pw, ph, samp, yMin, yMax, X, Y, series };
+  }
+
+  const xMax = Math.max(0.15, cur.xmax * 1.12);
+  const fMax = Math.max(10, cur.Fmax * 1.18);
+  const X = (d) => padL + clamp01(d / xMax) * pw;
+  const Y = (f) => padT + ph * (1 - clamp01(f / fMax));
+  const series = [];
+  if (cur.collides) {
+    if (show('load')) {
+      series.push({
+        key: 'load',
+        label: 'Load F',
+        color: HUES.co,
+        segments: [{ dx0: 0, f0: 0, dx1: cur.xmax, f1: cur.Fmax }],
+      });
+    }
+    if (show('unload')) {
+      const segs = e > 0.001
+        ? [
+            { dx0: cur.xmax, f0: cur.Fmax, dx1: cur.xmax, f1: e * cur.Fmax },
+            { dx0: cur.xmax, f0: e * cur.Fmax, dx1: cur.dxPerm, f1: 0 },
+          ]
+        : [{ dx0: cur.xmax, f0: cur.Fmax, dx1: cur.dxPerm, f1: 0 }];
+      series.push({
+        key: 'unload',
+        label: 'Unload F',
+        color: e > 0.001 ? HUES.blue : HUES.red,
+        segments: segs,
+      });
+    }
+  }
+  return { p, e, tCur, cur, mode: 'hyst', vis, show, padL, padR, padT, padB, pw, ph, samp, xMax, fMax, X, Y, series };
+}
+
+function drawPlotProbe(ctx, W, H, layout, state) {
+  const probe = state.plotProbe;
+  if (!probe || probe.mode !== layout.mode) return;
+  const spec = layout.series.find((s) => s.key === probe.seriesKey);
+  if (!spec) return;
+
+  let px = 0, py = 0, line1 = '', line2 = '';
+  if (layout.mode === 'hyst') {
+    const seg = spec.segments[probe.segIdx];
+    if (!seg) return;
+    const u = clamp01(probe.segU ?? 0);
+    const dxVal = seg.dx0 + u * (seg.dx1 - seg.dx0);
+    const fVal = seg.f0 + u * (seg.f1 - seg.f0);
+    px = layout.X(dxVal);
+    py = layout.Y(fVal);
+    line1 = `${spec.label} = ${fVal.toFixed(2)} N`;
+    line2 = `Δx = ${(dxVal * 100).toFixed(1)} cm`;
+  } else {
+    const tVal = clamp(probe.t ?? 0, 0, T_TOTAL);
+    const ev = evalCollision(layout.p.m1, layout.p.m2, layout.p.v1i, layout.p.v2i, layout.e, tVal);
+    const val = spec.fn(ev);
+    px = layout.X(tVal);
+    py = layout.Y(val);
+    const prefix = spec.signed && val >= 0 ? '+' : '';
+    line1 = `${spec.label} = ${prefix}${val.toFixed(2)} ${spec.unit}`;
+    line2 = `t = ${tVal.toFixed(2)} s`;
+  }
+
+  probe.lastPx = px;
+  probe.lastPy = py;
+
+  const { padL, padT, pw, ph } = layout;
+  ctx.save();
+
+  // Crosshair guides
+  ctx.strokeStyle = spec.color;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  ctx.moveTo(px, py); ctx.lineTo(px, padT + ph);
+  ctx.moveTo(px, py); ctx.lineTo(padL, py);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  // Point marker
+  const rDot = clamp(Math.round(H * 0.017), 5, 8);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(px, py, rDot + 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = spec.color;
+  ctx.beginPath();
+  ctx.arc(px, py, rDot, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK_HEX;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Callout box
+  const fs1 = clamp(Math.round(H * 0.046), 12, 19);
+  const fs2 = clamp(Math.round(H * 0.040), 11, 16);
+  const padX = Math.round(fs1 * 0.68);
+  const padY = Math.round(fs1 * 0.45);
+  const gapY = Math.round(fs1 * 0.30);
+
+  ctx.font = `600 ${fs1}px Geist Mono`;
+  const w1 = ctx.measureText(line1).width;
+  ctx.font = `500 ${fs2}px Geist Mono`;
+  const w2 = ctx.measureText(line2).width;
+
+  const stripeW = 4;
+  const boxW = Math.ceil(Math.max(w1, w2) + padX * 2 + stripeW);
+  const boxH = Math.ceil(fs1 + fs2 + gapY + padY * 2);
+  const offset = rDot + 10;
+
+  let bx = px + offset;
+  if (bx + boxW > padL + pw - 4) bx = px - offset - boxW;
+  let by = py - boxH - offset * 0.5;
+  if (by < padT + 4) by = py + offset * 0.8;
+
+  bx = clamp(bx, padL + 4, Math.max(padL + 4, padL + pw - boxW - 4));
+  by = clamp(by, padT + 4, Math.max(padT + 4, padT + ph - boxH - 4));
+
+  ctx.shadowColor = 'rgba(22, 27, 38, 0.16)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.fillRect(bx, by, boxW, boxH);
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  ctx.fillStyle = spec.color;
+  ctx.fillRect(bx, by, stripeW, boxH);
+
+  ctx.strokeStyle = INK_HEX;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(bx, by, boxW, boxH);
+
+  const textX = bx + stripeW + padX;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `600 ${fs1}px Geist Mono`;
+  ctx.fillStyle = spec.color;
+  ctx.fillText(line1, textX, by + padY);
+
+  ctx.font = `500 ${fs2}px Geist Mono`;
+  ctx.fillStyle = 'rgba(22, 27, 38, 0.72)';
+  ctx.fillText(line2, textX, by + padY + fs1 + gapY);
+
+  ctx.restore();
+}
+
 // ---------- Closed-Form Two-Phase Collision Physics ----------
 function evalCollision(m1, m2, v1i, v2i, e, tRaw) {
   const t = clamp(tRaw, 0, T_TOTAL);
@@ -300,22 +532,50 @@ export default {
   },
 
   // ---------- 5 Interactive Scientific Graphs ----------
+  pickPlotPoint(cx, cy, W, H, state) {
+    const layout = buildPlotLayout(W, H, state);
+    const { padL, padT, pw, ph, X, Y, samp, mode, series } = layout;
+    if (cx < padL - 14 || cx > padL + pw + 14 || cy < padT - 14 || cy > padT + ph + 14) {
+      return null;
+    }
+
+    let best = null;
+    let bestDistSq = Infinity;
+
+    if (mode === 'hyst') {
+      for (const spec of series) {
+        for (let si = 0; si < spec.segments.length; si++) {
+          const seg = spec.segments[si];
+          const hit = closestPointOnSegment(cx, cy, X(seg.dx0), Y(seg.f0), X(seg.dx1), Y(seg.f1));
+          if (hit.distSq < bestDistSq) {
+            bestDistSq = hit.distSq;
+            best = { mode, seriesKey: spec.key, segIdx: si, segU: hit.u, px: hit.x, py: hit.y, lastPx: hit.x, lastPy: hit.y };
+          }
+        }
+      }
+      return best;
+    }
+
+    for (const spec of series) {
+      for (let i = 0; i < samp.length - 1; i++) {
+        const s0 = samp[i], s1 = samp[i + 1];
+        const hit = closestPointOnSegment(cx, cy, X(s0.t), Y(spec.fn(s0)), X(s1.t), Y(spec.fn(s1)));
+        if (hit.distSq < bestDistSq) {
+          bestDistSq = hit.distSq;
+          const tVal = clamp(s0.t + hit.u * (s1.t - s0.t), 0, T_TOTAL);
+          const ev = evalCollision(layout.p.m1, layout.p.m2, layout.p.v1i, layout.p.v2i, layout.e, tVal);
+          const px = X(tVal), py = Y(spec.fn(ev));
+          best = { mode, seriesKey: spec.key, t: tVal, px, py, lastPx: px, lastPy: py };
+        }
+      }
+    }
+    return best;
+  },
+
   drawCustomPlot(ctx, W, H, state) {
     ctx.clearRect(0, 0, W, H);
-    const p = state.params;
-    const ln = LANES[state.section] || LANES[0];
-    const e = ln.eMode === 'fixed1' ? 1.0 : ln.eMode === 'fixed0' ? 0.0 : p.e;
-    const tCur = (state.theta / (Math.PI * 2)) * T_TOTAL;
-    const cur = evalCollision(p.m1, p.m2, p.v1i, p.v2i, e, tCur);
-    const mode = state.plotMode || 'vel';
-
-    const vis = state.plotSeries?.[mode] || {};
-    const show = (k) => vis[k] !== false;
-    const padL = 56, padR = 16, padT = 26, padB = mode === 'ke' && show('bar') ? 52 : 34;
-    const pw = W - padL - padR, ph = H - padT - padB;
-    const N = 160;
-    const samp = [];
-    for (let i = 0; i <= N; i++) samp.push(evalCollision(p.m1, p.m2, p.v1i, p.v2i, e, (i / N) * T_TOTAL));
+    const layout = buildPlotLayout(W, H, state);
+    const { p, e, tCur, cur, mode, show, padL, padR, padT, ph, pw, samp } = layout;
 
     const fsMain = clamp(Math.round(H * 0.052), 13, 21);
     const fsHead = clamp(Math.round(H * 0.044), 12, 18);
@@ -323,8 +583,7 @@ export default {
 
     // Shared grid & axis frame helper for time-domain charts
     const drawTimeAxes = (yMin, yMax, unit, showBand = true) => {
-      const X = (t) => padL + (t / T_TOTAL) * pw;
-      const Y = (val) => padT + ph * (1 - clamp01((val - yMin) / Math.max(1e-5, yMax - yMin)));
+      const { X, Y } = layout;
 
       if (cur.collides && showBand) {
         ctx.fillStyle = 'rgba(217, 142, 4, .11)';
@@ -383,9 +642,7 @@ export default {
     };
 
     if (mode === 'vel') {
-      const yMin = Math.min(0, p.v1i, p.v2i, cur.v1f, cur.v2f) - 0.8;
-      const yMax = Math.max(1, p.v1i, p.v2i, cur.v1f, cur.v2f) + 0.8;
-      const { X, Y } = drawTimeAxes(yMin, yMax, 'm/s', show('band'));
+      const { X, Y } = drawTimeAxes(layout.yMin, layout.yMax, 'm/s', show('band'));
       if (show('vcm')) plotCurve(X, Y, () => cur.vcm, '#0b8770', 1.9, [6, 5]);
       if (show('v1')) {
         plotCurve(X, Y, (s) => s.v1, HUES.red, 2.8);
@@ -411,12 +668,12 @@ export default {
         ctx.textAlign = 'right'; ctx.fillStyle = '#0b8770';
         ctx.fillText('100% SWAP', W - padR, padT - 5);
       }
+      drawPlotProbe(ctx, W, H, layout, state);
       return;
     }
 
     if (mode === 'ke') {
-      const yMax = Math.max(4, cur.Ki * 1.15);
-      const { X, Y } = drawTimeAxes(0, yMax, 'J', true);
+      const { X, Y } = drawTimeAxes(0, layout.yMax, 'J', true);
       if (show('Ktot')) plotCurve(X, Y, (s) => s.Ktot, INK_HEX, 2.5);
       if (show('K1')) plotCurve(X, Y, (s) => s.K1, HUES.red, 2.5);
       if (show('K2')) plotCurve(X, Y, (s) => s.K2, HUES.blue, 2.5);
@@ -466,14 +723,12 @@ export default {
         ctx.strokeStyle = INK_HEX; ctx.lineWidth = 1;
         ctx.strokeRect(padL, by, pw, bh);
       }
+      drawPlotProbe(ctx, W, H, layout, state);
       return;
     }
 
     if (mode === 'mom') {
-      const vals = samp.flatMap((s) => [s.p1, s.p2, s.ptot]);
-      const yMin = Math.min(0, ...vals) - 1.0;
-      const yMax = Math.max(1, ...vals) + 1.0;
-      const { X, Y } = drawTimeAxes(yMin, yMax, 'kg·m/s', true);
+      const { X, Y } = drawTimeAxes(layout.yMin, layout.yMax, 'kg·m/s', true);
       if (show('ptot')) plotCurve(X, Y, (s) => s.ptot, INK_HEX, 3.0);
       if (show('p1')) plotCurve(X, Y, (s) => s.p1, HUES.red, 2.5);
       if (show('p2')) plotCurve(X, Y, (s) => s.p2, HUES.blue, 2.5);
@@ -483,12 +738,12 @@ export default {
       if (show('p1')) { ctx.fillStyle = HUES.red; ctx.fillText(`p1=${cur.p1.toFixed(1)}`, padL + 4, padT - 5); }
       if (show('p2')) { ctx.fillStyle = HUES.blue; ctx.fillText(`p2=${cur.p2.toFixed(1)}`, padL + pStep, padT - 5); }
       if (show('ptot')) { ctx.fillStyle = INK_HEX; ctx.fillText(`p_tot=${cur.ptot.toFixed(2)}`, padL + pStep * 2, padT - 5); }
+      drawPlotProbe(ctx, W, H, layout, state);
       return;
     }
 
     if (mode === 'force') {
-      const yMax = Math.max(10, cur.Fmax * 1.18);
-      const { X, Y } = drawTimeAxes(0, yMax, 'N', false);
+      const { X, Y } = drawTimeAxes(0, layout.yMax, 'N', false);
       const y0 = Y(0);
 
       if (show('Jc')) {
@@ -513,14 +768,12 @@ export default {
       if (show('Jr')) { ctx.fillStyle = HUES.blue; ctx.fillText(`Jr=${cur.Jr.toFixed(1)} (e=${e.toFixed(2)})`, padL + Math.round(pw * 0.30), padT - 5); }
       ctx.textAlign = 'right'; ctx.fillStyle = INK_HEX;
       ctx.fillText(`Fmax=${cur.Fmax.toFixed(0)}N`, W - padR, padT - 5);
+      drawPlotProbe(ctx, W, H, layout, state);
       return;
     }
 
     // mode === 'hyst' : F vs Compression dx Loop
-    const xMax = Math.max(0.15, cur.xmax * 1.12);
-    const fMax = Math.max(10, cur.Fmax * 1.18);
-    const X = (d) => padL + clamp01(d / xMax) * pw;
-    const Y = (f) => padT + ph * (1 - clamp01(f / fMax));
+    const { fMax, X, Y } = layout;
 
     ctx.strokeStyle = 'rgba(22,27,38,.12)'; ctx.lineWidth = 1;
     for (const f of [0, 0.25, 0.5, 0.75, 1]) {
@@ -578,6 +831,7 @@ export default {
     ctx.fillStyle = HUES.red; ctx.fillText(`Loop Area = Eth = ${cur.EthFinal.toFixed(2)} J`, padL + 4, padT - 5);
     ctx.textAlign = 'right'; ctx.fillStyle = HUES.co;
     ctx.fillText(`perm ${(cur.dxPerm * 100).toFixed(1)} cm`, W - padR, padT - 5);
+    drawPlotProbe(ctx, W, H, layout, state);
   },
 
   drawTimeline(ctx, W, H, state) {
