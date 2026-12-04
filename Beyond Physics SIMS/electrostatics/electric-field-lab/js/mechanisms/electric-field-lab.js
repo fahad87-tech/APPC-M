@@ -281,10 +281,10 @@ export default {
   id: 'electric-field-lab',
   stampers: STAMPERS,
   meta: {
-    pageTitle: 'Electric Field & Superposition Sandbox · AP Physics 2 & C',
+    pageTitle: 'Electric Field & Superposition Sandbox · AP Physics 2 & C by Mr. F',
     fig: 'Fig. 05',
-    caption: 'AP 2 & C · Superposition & 3D Field Lab',
-    title: 'Explore <em>electric fields</em> in 3D space',
+    caption: 'AP 2 & C · Superposition & 3D Field Lab · by Mr. F',
+    title: 'Explore <em>electric fields</em> in 3D space <span style="font:600 11px/1 var(--mono);color:var(--ink-3);letter-spacing:.04em;white-space:nowrap;">by Mr. F</span>',
     lede: 'Drag +q or -q from the pool, stamp lines, triangles, or rings, measure dotted distances r_i to point P, draw equipotentials, and release q0.',
     titleBlock: { title: 'Electric Field Sandbox', dwg: 'AP-EM-005' },
     alt: 'Interactive 3D electrostatics and superposition sandbox',

@@ -331,10 +331,10 @@ export default {
   instrLabel: 'Probe & Equipotential Lab',
   orbitHint: 'Click/drag grid: place +q · Scroll: zoom · Right-drag: orbit 3D',
   meta: {
-    pageTitle: 'How Electric Fields Work',
+    pageTitle: 'How Electric Fields Work by Mr. F',
     fig: 'Fig. 03',
-    caption: 'Interactive 2D & 3D electrostatics · field lines · equipotentials',
-    title: 'How <em>electric fields</em> shape space around charges',
+    caption: 'Interactive 2D & 3D electrostatics · field lines · equipotentials · by Mr. F',
+    title: 'How <em>electric fields</em> shape space around charges <span style="font:600 11px/1 var(--mono);color:var(--ink-3);letter-spacing:.04em;white-space:nowrap;">by Mr. F</span>',
     lede: 'Choose a charge setup, place +q close or far away anywhere on the grid, draw equipotential lines, or toggle the 3D electric field view.',
     titleBlock: { title: 'Electric fields', dwg: 'ELC-EF-003' },
     alt: 'Interactive 2D and 3D electrostatics lab for isolated, opposite, like, and uniform electric fields',

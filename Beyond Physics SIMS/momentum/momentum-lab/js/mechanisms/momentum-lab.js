@@ -625,10 +625,10 @@ export default {
   labMode: true,
   sections: SECTIONS,
   meta: {
-    pageTitle: 'How Momentum & Collisions Work · AP Physics 1 & C',
+    pageTitle: 'How Momentum & Collisions Work · AP Physics 1 & C by Mr. F',
     fig: 'Fig. 04',
-    caption: 'AP Physics 1 & C · Impulse, Momentum & Collisions',
-    title: 'How <em>momentum</em> survives every crash',
+    caption: 'AP Physics 1 & C · Impulse, Momentum & Collisions · by Mr. F',
+    title: 'How <em>momentum</em> survives every crash <span style="font:600 11px/1 var(--mono);color:var(--ink-3);letter-spacing:.04em;white-space:nowrap;">by Mr. F</span>',
     lede: 'Five interactive 3D experiments: scrub millisecond by millisecond into the contact window, toggle crumple fracture or sticking, and inspect impulse and energy.',
     titleBlock: { title: 'Momentum & Impulse', dwg: 'AP-MECH-004' },
     alt: 'Interactive 3D AP Physics momentum and collisions laboratory',

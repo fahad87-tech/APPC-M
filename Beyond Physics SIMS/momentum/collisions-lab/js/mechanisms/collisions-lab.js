@@ -492,10 +492,10 @@ export default {
   defaultPreset: 'equalSwap',
   defaultParams: { m1: 2.0, m2: 2.0, v1i: 4.0, v2i: 0.0, e: 0.55 },
   meta: {
-    pageTitle: 'Elastic, Inelastic & Perfectly Inelastic Collisions · 3D MagLev Lab',
+    pageTitle: 'Elastic, Inelastic & Perfectly Inelastic Collisions · 3D MagLev Lab by Mr. F',
     fig: 'Fig. 06',
-    caption: 'AP Physics 1 & C · Three-Regime MagLev Collision Bench',
-    title: 'Compare <em>elastic &amp; inelastic</em> collisions in 3D',
+    caption: 'AP Physics 1 & C · Three-Regime MagLev Collision Bench · by Mr. F',
+    title: 'Compare <em>elastic &amp; inelastic</em> collisions in 3D <span style="font:600 11px/1 var(--mono);color:var(--ink-3);letter-spacing:.04em;white-space:nowrap;">by Mr. F</span>',
     lede: 'Race Elastic (e = 1), Partially Inelastic (0 < e < 1), and Perfectly Inelastic (e = 0) gliders side-by-side to see why equal masses swap velocities and where energy goes.',
     titleBlock: { title: 'MagLev Collision Bench', dwg: 'AP-MECH-006', course: 'AP 1 & C' },
     alt: 'Interactive 3D MagLev collisions simulation comparing elastic, inelastic, and perfectly inelastic regimes',
